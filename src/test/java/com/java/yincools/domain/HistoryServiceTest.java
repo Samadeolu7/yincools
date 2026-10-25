@@ -108,6 +108,21 @@ class HistoryServiceTest {
     }
 
     @Test
+    void internationalPhoneFormatFindsLocallyStoredNumber() {
+        Job j = job("Ade", "08031112222", "Toyota Camry", null, null);
+
+        assertThat(ids("+234 803 111 2222", null, null)).containsExactly(j.getId());
+    }
+
+    @Test
+    void plateWithDigitsDoesNotMatchOnTheDigitsAlone() {
+        Job j = job("Ade", "08031112222", "Toyota Camry", "ABC123", null);
+        job("Bola", "08033123444", "Honda Accord", "KJA123AA", null);
+
+        assertThat(ids("abc 123", null, null)).containsExactly(j.getId());
+    }
+
+    @Test
     void quotesAreSearchedAndTotalledAlongsideJobs() {
         Job j = job("Ade", "08031112222", "Toyota Camry", "ABC123", null);
         Quote q = new Quote();

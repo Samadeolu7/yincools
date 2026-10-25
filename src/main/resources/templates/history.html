@@ -8,12 +8,44 @@
     <title>History</title>
     <style>
         h1 { font-size: 1.4rem; margin: 0 0 1rem; }
-        .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1rem; }
-        .filters .q { flex: 1 1 100%; }
-        .filters label { flex: 1 1 8rem; font-size: 0.8rem; color: var(--color-ink-secondary); }
-        .filters input[type="date"] { width: 100%; font: inherit; padding: 0.6rem; box-sizing: border-box; }
-        .filters .actions { flex: 1 1 100%; display: flex; gap: 0.75rem; align-items: center; }
-        .filters .actions a { color: var(--color-ink-secondary); }
+        .dates { display: flex; gap: 0.5rem; margin-top: 0.75rem; }
+        .dates label {
+            flex: 1 1 0;
+            min-width: 0;
+            margin: 0;
+            font-size: 0.85rem;
+            color: var(--color-ink-secondary);
+        }
+        /* Same look as components.css's text inputs -- date isn't covered there. */
+        .dates input {
+            display: block;
+            width: 100%;
+            margin-top: 0.25rem;
+            padding: 0.75rem 0.5rem;
+            font-size: 1rem;
+            font-family: inherit;
+            border: 2px solid var(--color-ink);
+            border-radius: var(--radius-sm);
+            background: var(--color-surface);
+            color: var(--color-ink);
+        }
+        /* 2x2 so four ranges never wrap into a lone full-width "Last month" row. */
+        .range-picks { display: grid; grid-template-columns: 1fr 1fr; margin-top: 0.75rem; }
+        .range-picks .quick-pick {
+            padding: 0.6rem 0.5rem;
+            text-align: center;
+            text-decoration: none;
+            color: var(--color-ink);
+        }
+        .range-picks .quick-pick.selected {
+            background: var(--color-ink);
+            color: var(--color-surface);
+        }
+        .search-actions { display: flex; gap: 0.5rem; margin-bottom: 1.25rem; }
+        .search-actions .btn { margin-top: 0.75rem; }
+        .search-actions .btn-ink-outline { flex: 0 0 auto; width: auto; padding-left: 1.25rem; padding-right: 1.25rem; }
+
+        .count { color: var(--color-ink-secondary); font-size: 0.9rem; margin: 0 0 0.6rem; }
         .entry {
             display: block;
             padding: 0.9rem;
@@ -21,16 +53,28 @@
             text-decoration: none;
             color: var(--color-ink);
         }
-        .entry .top { display: flex; justify-content: space-between; gap: 0.5rem; }
-        .entry .kind { font-weight: 700; }
-        .entry .vehicle { font-weight: 700; }
-        .entry .plate { font-family: var(--font-mono); color: var(--color-ink-secondary); }
-        .entry .meta { color: var(--color-ink-secondary); font-size: 0.95rem; }
-        .entry .money { font-family: var(--font-mono); margin-top: 0.35rem; }
-        .entry .owing { color: var(--color-primary); font-weight: 700; }
-        .count, .empty { color: var(--color-ink-secondary); font-size: 0.9rem; }
+        .entry.is-quote { border-style: dashed; }
+        .entry .top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem; }
+        .entry .vehicle { font-weight: 700; overflow-wrap: anywhere; }
+        .entry .plate { font-family: var(--font-mono); font-weight: 700; white-space: nowrap; }
+        .entry .meta { color: var(--color-ink-secondary); font-size: 0.95rem; margin-top: 0.2rem; }
+        .entry .bottom { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; margin-top: 0.45rem; }
+        .entry .money { font-family: var(--font-mono); }
+        .entry .owing { display: block; color: var(--color-primary); font-weight: 700; }
+        .badge {
+            font-size: 0.75rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.04em;
+            padding: 0.2rem 0.5rem;
+            border-radius: var(--radius-sm);
+            border: 2px solid var(--color-ink);
+            white-space: nowrap;
+        }
+        .badge.quote { border-style: dashed; }
         .empty {
             text-align: center;
+            color: var(--color-ink-secondary);
             border: 2px dashed var(--color-border-subtle);
             border-radius: var(--radius);
             padding: 2rem 1rem;
@@ -40,35 +84,48 @@
 <body class="has-bottom-nav">
 <h1>History</h1>
 
-<form class="filters" method="get" th:action="@{/jobs/history}">
-    <input class="q" type="text" name="q" th:value="${q}" autocomplete="off"
-           placeholder="Plate, car or customer">
-    <label>From <input type="date" name="from" th:value="${from}"></label>
-    <label>To <input type="date" name="to" th:value="${to}"></label>
-    <div class="actions">
-        <button type="submit">Search</button>
-        <a th:href="@{/jobs/history}">Clear</a>
+<form method="get" th:action="@{/history}">
+    <input type="text" name="q" th:value="${q}" autocomplete="off" enterkeyhint="search"
+           placeholder="Plate, car, name or phone">
+    <div class="dates">
+        <label>From <input type="date" name="from" th:value="${from}"></label>
+        <label>To <input type="date" name="to" th:value="${to}"></label>
+    </div>
+    <div class="quick-picks range-picks">
+        <a th:each="r : ${ranges}" class="quick-pick"
+           th:classappend="${r.from() == from and r.to() == to} ? 'selected'"
+           th:href="@{/history(q=${q}, from=${r.from()}, to=${r.to()})}" th:text="${r.label()}"></a>
+    </div>
+    <div class="search-actions">
+        <button type="submit" class="btn btn-primary">Search</button>
+        <a th:if="${filtered}" th:href="@{/history}" class="btn btn-ink-outline">Clear</a>
     </div>
 </form>
 
 <p class="count" th:if="${!#lists.isEmpty(entries)}"
-   th:text="${#lists.size(entries) >= maxResults} ? 'Showing the latest ' + ${maxResults} + ' — narrow the search to see older ones.' : ${#lists.size(entries)} + ' record(s)'"></p>
-<p class="empty" th:if="${#lists.isEmpty(entries)}">Nothing found.</p>
+   th:text="${#lists.size(entries) >= maxResults}
+        ? 'Showing the latest ' + ${maxResults} + ' — narrow the search to see older ones.'
+        : (${#lists.size(entries)} == 1 ? '1 result' : ${#lists.size(entries)} + ' results')"></p>
 
-<a class="entry card" th:each="e : ${entries}" th:href="${e.url()}">
+<p class="empty" th:if="${#lists.isEmpty(entries)}"
+   th:text="${filtered} ? 'Nothing matches. Try fewer words, or a wider date range.' : 'No jobs or quotes yet.'"></p>
+
+<a class="entry card" th:each="e : ${entries}" th:href="@{${e.url()}}"
+   th:classappend="${e.quote()} ? 'is-quote'">
     <div class="top">
         <span class="vehicle" th:text="${e.vehicleLabel()} != null ? ${e.vehicleLabel()} : 'No vehicle noted'"></span>
         <span class="plate" th:if="${e.plateNumber()}" th:text="${e.plateNumber()}"></span>
     </div>
-    <div class="meta">
-        <span class="kind" th:text="${e.quote()} ? 'Quote' : 'Job'"></span>
-        <span th:text="'- ' + ${e.date()} + ' - ' + ${e.workType()} + (${e.customerLabel()} != null ? ' - ' + ${e.customerLabel()} : '')"></span>
-    </div>
-    <div class="money">
-        NGN <span th:text="${e.amount()}"></span>
-        <span class="owing" th:if="${e.balance() != null and e.balance().signum() > 0}"
-              th:text="'- owes ' + ${e.balance()}"></span>
-        <span th:if="${e.quote() and e.convertedToJobId() != null}">- accepted</span>
+    <div class="meta" th:text="${e.date()} + ' · ' + ${e.workType()} + (${e.customerLabel()} != null ? ' · ' + ${e.customerLabel()} : '')"></div>
+    <div class="bottom">
+        <span class="money">
+            <span th:text="'NGN ' + ${e.amount()}"></span>
+            <span class="owing" th:if="${e.balance() != null and e.balance().signum() > 0}"
+                  th:text="'Owes ' + ${e.balance()}"></span>
+        </span>
+        <span th:if="${!e.quote()}" class="badge">Job</span>
+        <span th:if="${e.quote()}" class="badge quote"
+              th:text="${e.convertedToJobId() != null} ? 'Quote · accepted' : 'Quote'"></span>
     </div>
 </a>
 

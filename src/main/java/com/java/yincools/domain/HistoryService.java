@@ -89,13 +89,15 @@ public class HistoryService {
                 .stream().collect(Collectors.toMap(Customer::getId, Function.identity()));
 
         List<String> tokens = tokens(query);
-        String wholeQuery = normalize(query);
+        List<String> wholeQueries = wholeQueries(query);
 
+        // Quote totals are a query per quote, so they're only looked up for the
+        // rows that survive the limit -- an unfiltered search spans every quote ever.
         List<Entry> entries = new ArrayList<>();
         for (Job job : jobs) {
             Vehicle vehicle = vehicles.get(job.getVehicleId());
             Customer customer = customers.get(job.getCustomerId());
-            if (matches(vehicle, job.getVehicleNote(), customer, wholeQuery, tokens)) {
+            if (matches(vehicle, job.getVehicleNote(), customer, wholeQueries, tokens)) {
                 entries.add(entry(false, job.getId(), job.getDate(), job.getWorkType(), vehicle, job.getVehicleNote(),
                         customer, job.getCachedCharge(), job.getCachedBalance(), null));
             }
@@ -103,13 +105,9 @@ public class HistoryService {
         for (Quote quote : quotes) {
             Vehicle vehicle = vehicles.get(quote.getVehicleId());
             Customer customer = customers.get(quote.getCustomerId());
-            if (matches(vehicle, quote.getVehicleNote(), customer, wholeQuery, tokens)) {
-                BigDecimal total = quoteItemRepo.findByQuoteId(quote.getId()).stream()
-                        .map(QuoteItem::getAmount)
-                        .filter(Objects::nonNull)
-                        .reduce(BigDecimal.ZERO, BigDecimal::add);
+            if (matches(vehicle, quote.getVehicleNote(), customer, wholeQueries, tokens)) {
                 entries.add(entry(true, quote.getId(), quote.getDate(), quote.getWorkType(), vehicle,
-                        quote.getVehicleNote(), customer, total, null, quote.getConvertedToJobId()));
+                        quote.getVehicleNote(), customer, null, null, quote.getConvertedToJobId()));
             }
         }
 
@@ -117,7 +115,17 @@ public class HistoryService {
                 .sorted(Comparator.comparing(Entry::date, Comparator.nullsLast(Comparator.reverseOrder()))
                         .thenComparing(Entry::id, Comparator.reverseOrder()))
                 .limit(MAX_RESULTS)
+                .map(e -> e.quote() ? withQuoteTotal(e) : e)
                 .toList();
+    }
+
+    private Entry withQuoteTotal(Entry e) {
+        BigDecimal total = quoteItemRepo.findByQuoteId(e.id()).stream()
+                .map(QuoteItem::getAmount)
+                .filter(Objects::nonNull)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new Entry(true, e.id(), e.date(), e.workType(), e.customerLabel(), e.vehicleLabel(),
+                e.plateNumber(), total, null, e.convertedToJobId());
     }
 
     private Entry entry(boolean quote, Long id, LocalDate date, WorkType workType, Vehicle vehicle, String note,
@@ -132,8 +140,9 @@ public class HistoryService {
                 amount, balance, convertedToJobId);
     }
 
-    private boolean matches(Vehicle vehicle, String note, Customer customer, String wholeQuery, List<String> tokens) {
-        if (wholeQuery.isEmpty()) {
+    private boolean matches(Vehicle vehicle, String note, Customer customer, List<String> wholeQueries,
+                             List<String> tokens) {
+        if (wholeQueries.isEmpty()) {
             return true;
         }
         List<String> fields = Stream.of(
@@ -147,10 +156,28 @@ public class HistoryService {
 
         // "abc 123" typed for plate ABC123 -- the whole query has to be tried as one piece
         // before it's split into words, or each half could match something unrelated.
-        if (fields.stream().anyMatch(f -> f.contains(wholeQuery))) {
+        if (wholeQueries.stream().anyMatch(q -> fields.stream().anyMatch(f -> f.contains(q)))) {
             return true;
         }
         return tokens.stream().allMatch(token -> fields.stream().anyMatch(f -> f.contains(token)));
+    }
+
+    /**
+     * The query as one piece, plus its phone-normalized form when that differs --
+     * phones are stored as "0803..." (CustomerService.normalizePhone), so a search
+     * for "+234 803..." would otherwise never find them.
+     */
+    private static List<String> wholeQueries(String query) {
+        String whole = normalize(query);
+        if (whole.isEmpty()) {
+            return List.of();
+        }
+        // Only for an all-digits query -- "ABC 123" must not degrade to just "123".
+        if (!whole.chars().allMatch(Character::isDigit)) {
+            return List.of(whole);
+        }
+        String phone = normalize(CustomerService.normalizePhone(query));
+        return phone.isEmpty() || phone.equals(whole) ? List.of(whole) : List.of(whole, phone);
     }
 
     private static List<String> tokens(String query) {
