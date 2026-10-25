@@ -18,5 +18,7 @@ public interface JobRepository extends JpaRepository<Job, Long> {
 
     List<Job> findByCachedBalanceGreaterThanOrderByCachedBalanceDesc(BigDecimal threshold);
 
+    List<Job> findByDateBetweenOrderByDateDescIdDesc(LocalDate start, LocalDate end);
+
     Optional<Job> findByClientId(String clientId);
 }
