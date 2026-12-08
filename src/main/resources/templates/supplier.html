@@ -39,6 +39,7 @@
                           : 'They owe you NGN ' + ${#numbers.formatDecimal(owed.negate(), 1, 'COMMA', 0, 'POINT')}"></div>
 
 <div class="saved" th:if="${param.saved != null}">Saved.</div>
+<div class="saved" th:if="${param.bad != null}">Couldn't read that amount, so nothing was saved. Type a number like 12000 or 12k.</div>
 
 <div class="contact" th:if="${supplier.phone != null}">
     <a class="quick-pick" th:href="'tel:' + ${supplier.phone}">Call</a>

@@ -144,7 +144,7 @@ public class DayCloseService {
     /** Accepted jobs (converted from a quote) that haven't started, oldest first. Voided ones are left out. */
     public List<Job> openJobs(LocalDate day) {
         List<Job> jobs = new ArrayList<>();
-        for (Quote quote : quoteRepo.findByConvertedToJobIdIsNotNullAndDateGreaterThanEqual(day.minusDays(OPEN_JOB_DAYS))) {
+        for (Quote quote : quoteRepo.findByConvertedToJobIdIsNotNullAndDateBetween(day.minusDays(OPEN_JOB_DAYS), day)) {
             jobRepo.findById(quote.getConvertedToJobId())
                     .filter(job -> job.getStartedOn() == null)
                     .filter(job -> !isVoided(job))
@@ -258,7 +258,7 @@ public class DayCloseService {
             purchase.setDate(day);
             changes.touch(purchaseRepo.save(purchase));
         }
-        sync(changes);
+        sync(changes, day);
     }
 
     /** An extra part. id null = new; remove = delete an existing one. */
@@ -306,7 +306,16 @@ public class DayCloseService {
                 changes.touch(purchaseRepo.save(purchase));
             }
         }
-        sync(changes);
+        sync(changes, day);
+    }
+
+    /**
+     * The day a job's parts were recorded on the close, if they were. Such a
+     * job's parts cost is the sum of what was bought, so it's changed there
+     * rather than on Edit Job -- otherwise the two would overwrite each other.
+     */
+    public Optional<LocalDate> partsRecordedOn(Long jobId) {
+        return purchaseRepo.findByJobIdOrderByIdAsc(jobId).stream().map(PartPurchase::getDate).findFirst();
     }
 
     // ---------------------------------------------------------------- step 5
@@ -378,7 +387,7 @@ public class DayCloseService {
         }
         boolean anythingToAsk = quoteRepo.countByDate(day) > 0
                 || !openJobs(day).isEmpty()
-                || !jobRepo.findByStartedOnOrderByIdAsc(day).isEmpty();
+                || !startedJobs(day).isEmpty();
         if (!anythingToAsk) {
             return null;
         }
@@ -407,9 +416,9 @@ public class DayCloseService {
         }
     }
 
-    private void sync(Changes changes) {
+    private void sync(Changes changes, LocalDate day) {
         for (Long jobId : changes.jobIds) {
-            jobService.updatePartsCost(jobId, sum(purchaseRepo.findByJobIdOrderByIdAsc(jobId)));
+            jobService.updatePartsCost(jobId, sum(purchaseRepo.findByJobIdOrderByIdAsc(jobId)), day);
         }
         for (Map.Entry<Long, LocalDate> key : changes.supplierDays) {
             ledgerService.adjustSupplierPurchase(key.getKey(), key.getValue(),

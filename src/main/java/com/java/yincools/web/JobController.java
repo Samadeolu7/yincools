@@ -1,5 +1,6 @@
 package com.java.yincools.web;
 
+import com.java.yincools.domain.DayCloseService;
 import com.java.yincools.domain.JobService;
 import com.java.yincools.domain.VehicleService;
 import com.java.yincools.domain.model.Customer;
@@ -31,6 +32,7 @@ public class JobController {
             List.of("5000", "10000", "15000", "20000");
 
     private final JobService jobService;
+    private final DayCloseService dayCloseService;
 
     @Value("${app.business.name}")
     private String businessName;
@@ -87,6 +89,7 @@ public class JobController {
         model.addAttribute("customer", jobService.customerFor(job).orElse(null));
         model.addAttribute("vehicleLabel", jobService.vehicleLabelFor(job));
         model.addAttribute("partsCost", jobService.partsCostFor(id));
+        model.addAttribute("partsRecordedOn", dayCloseService.partsRecordedOn(id).orElse(null));
         model.addAttribute("workTypes", WORK_TYPES);
         model.addAttribute("quickAmounts", QUICK_AMOUNTS);
         return "edit-job";
@@ -98,7 +101,10 @@ public class JobController {
                            @RequestParam BigDecimal charge,
                            @RequestParam(required = false) BigDecimal partsCost,
                            @RequestParam(required = false) BigDecimal paid) {
-        jobService.editJob(id, charge, partsCost == null ? BigDecimal.ZERO : partsCost);
+        // Parts entered on the day close are kept as they are; they're changed there.
+        BigDecimal parts = dayCloseService.partsRecordedOn(id).isPresent() ? jobService.partsCostFor(id)
+                : partsCost == null ? BigDecimal.ZERO : partsCost;
+        jobService.editJob(id, charge, parts);
         jobService.recordPayment(id, paid == null ? BigDecimal.ZERO : paid);
         jobService.updateMileage(id, mileage);
         return "redirect:/jobs/" + id + "/receipt";

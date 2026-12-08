@@ -122,7 +122,7 @@ public class PaymentBot {
         } else if ("/owed".equals(command) || OWED_BUTTON.equals(text)) {
             sendWhoOwes(chatId);
         } else if (command == null) {
-            BigDecimal amount = parseAmount(text);
+            BigDecimal amount = amountInChat(text);
             if (amount != null) {
                 askWhoPaid(chatId, null, amount, nameHint(text));
             }
@@ -352,6 +352,45 @@ public class PaymentBot {
             value = value.multiply(BigDecimal.valueOf(m.group(2).equalsIgnoreCase("k") ? 1_000 : 1_000_000));
         }
         return value.signum() > 0 ? value.stripTrailingZeros() : null;
+    }
+
+    private static final Pattern NUMBER = Pattern.compile(
+            "(?i)(?<![\\p{L}\\d])(₦|ngn|n)?\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(k|m)?(?![\\p{L}\\d])");
+    private static final Pattern PAYMENT_WORDS = Pattern.compile(
+            "(?i)\\b(paid|pay|payment|sent|send|transfer|transferred|deposit|deposited|received|cash|balance|bal)\\b");
+
+    /**
+     * An amount in a message typed without being asked -- stricter than
+     * parseAmount, because plenty of chat has numbers in it that aren't
+     * money ("Camry 2015", "see you at 3"). Takes the one number marked as
+     * money (₦/N prefix, k/m suffix); failing that, the only number in a
+     * message that is just a number or talks about paying. Anything less
+     * clear is ignored -- he can always tap 💰 instead.
+     */
+    static BigDecimal amountInChat(String text) {
+        if (!StringUtils.hasText(text)) {
+            return null;
+        }
+        List<BigDecimal> marked = new ArrayList<>();
+        List<BigDecimal> plain = new ArrayList<>();
+        Matcher m = NUMBER.matcher(text);
+        while (m.find()) {
+            BigDecimal value = new BigDecimal(m.group(2).replace(",", ""));
+            if (m.group(3) != null) {
+                value = value.multiply(BigDecimal.valueOf(m.group(3).equalsIgnoreCase("k") ? 1_000 : 1_000_000));
+            }
+            (m.group(1) != null || m.group(3) != null ? marked : plain).add(value);
+        }
+        BigDecimal amount;
+        if (marked.size() == 1) {
+            amount = marked.get(0);
+        } else if (marked.isEmpty() && plain.size() == 1
+                && (text.trim().matches("[\\d,.]+") || PAYMENT_WORDS.matcher(text).find())) {
+            amount = plain.get(0);
+        } else {
+            return null;
+        }
+        return amount.compareTo(BigDecimal.valueOf(100)) >= 0 ? amount.stripTrailingZeros() : null;
     }
 
     static String nameHint(String text) {

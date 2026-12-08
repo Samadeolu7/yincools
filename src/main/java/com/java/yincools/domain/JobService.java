@@ -164,11 +164,11 @@ public class JobService {
      * cost. Charge and paid are untouched.
      */
     @Transactional
-    public void updatePartsCost(Long jobId, BigDecimal newPartsCost) {
+    public void updatePartsCost(Long jobId, BigDecimal newPartsCost, LocalDate boughtOn) {
         Job job = jobRepo.findById(jobId)
                 .orElseThrow(() -> new IllegalArgumentException("No job with id " + jobId));
-        ledgerService.adjust(EntryType.PARTS_COST, jobId, job.getVehicleId(), job.getCustomerId(), newPartsCost,
-                "parts bought (end-of-day close)");
+        ledgerService.adjustOn(boughtOn, EntryType.PARTS_COST, jobId, job.getVehicleId(), job.getCustomerId(),
+                newPartsCost, "parts bought (end-of-day close)");
     }
 
     @Transactional

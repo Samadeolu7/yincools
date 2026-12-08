@@ -229,4 +229,20 @@ class PaymentBotTest {
         assertThat(PaymentBot.parseAmount("0")).isNull();
         assertThat(PaymentBot.nameHint("Bode paid 20,000")).isEqualTo("Bode paid");
     }
+
+    @Test
+    void unpromptedChatOnlyCountsAsAPaymentWhenTheAmountIsClear() {
+        assertThat(PaymentBot.amountInChat("20000")).isEqualByComparingTo("20000");
+        assertThat(PaymentBot.amountInChat("20k")).isEqualByComparingTo("20000");
+        assertThat(PaymentBot.amountInChat("Bode paid 35,000")).isEqualByComparingTo("35000");
+        assertThat(PaymentBot.amountInChat("N15000 from Chidi")).isEqualByComparingTo("15000");
+        // the year isn't the amount when one number is clearly money
+        assertThat(PaymentBot.amountInChat("Camry 2015 paid 20k")).isEqualByComparingTo("20000");
+
+        assertThat(PaymentBot.amountInChat("see you at 3")).isNull();
+        assertThat(PaymentBot.amountInChat("Camry 2015 is ready")).isNull();
+        assertThat(PaymentBot.amountInChat("paid 20000 and 15000")).as("ambiguous").isNull();
+        assertThat(PaymentBot.amountInChat("bring 2kg of gas")).isNull();
+        assertThat(PaymentBot.amountInChat("paid 50")).as("too small to be a payment").isNull();
+    }
 }

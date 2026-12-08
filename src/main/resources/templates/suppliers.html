@@ -19,6 +19,12 @@
             border-radius: var(--radius); padding: 2rem 1rem; }
         .tabs { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
         .tabs a { flex: 1; text-align: center; }
+        .legacy { margin: 1rem 0; padding: 0.8rem; font-size: 0.9rem; }
+        .legacy summary { cursor: pointer; font-weight: 600; }
+        .legacy-note { color: var(--color-ink-secondary); margin: 0.5rem 0; }
+        .legacy-row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0;
+            border-top: 1px solid var(--color-border-subtle); }
+        .legacy-row .num { font-family: var(--font-mono); white-space: nowrap; }
     </style>
 </head>
 <body class="has-bottom-nav">
@@ -40,6 +46,20 @@
           th:text="${b.owed().signum() > 0} ? 'NGN ' + ${#numbers.formatDecimal(b.owed(), 1, 'COMMA', 0, 'POINT')}
                   : (${b.owed().signum() == 0} ? 'Settled' : 'In credit ' + ${#numbers.formatDecimal(b.owed().negate(), 1, 'COMMA', 0, 'POINT')})"></span>
 </a>
+
+<details class="card legacy" th:if="${legacy != null and !#lists.isEmpty(legacy)}">
+    <summary>Before supplier accounts — old “bought on credit” ticks
+        (<span th:text="'NGN ' + ${#numbers.formatDecimal(legacyTotal, 1, 'COMMA', 0, 'POINT')}"></span>)</summary>
+    <p class="legacy-note">Kept for reference only. These aren't counted in anyone's balance above.</p>
+    <div class="legacy-row" th:each="r : ${legacy}">
+        <span>
+            <span th:text="${#temporals.format(r.entry().date, 'd MMM yyyy')}"></span> ·
+            <span th:text="${r.entry().partsSupplier}"></span> ·
+            <span th:text="${r.label()}"></span>
+        </span>
+        <span class="num" th:text="${#numbers.formatDecimal(r.entry().signedAmount, 1, 'COMMA', 0, 'POINT')}"></span>
+    </div>
+</details>
 
 <a th:href="@{/close}" class="btn btn-ink-outline">Close off today</a>
 <div th:replace="~{fragments/bottom-nav :: nav('debtors')}"></div>

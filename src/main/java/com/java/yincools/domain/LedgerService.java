@@ -41,6 +41,22 @@ public class LedgerService {
     @Transactional
     public void adjust(EntryType type, Long jobId, Long vehicleId, Long customerId, BigDecimal newTotal, String note,
                         String partsSupplier) {
+        write(type, jobId, vehicleId, customerId, newTotal, note, partsSupplier, LocalDate.now());
+    }
+
+    /**
+     * Same as adjust(), but the entry is dated to the day the fact belongs to
+     * rather than today -- e.g. parts bought yesterday, closed off this
+     * morning. createdAt still records when it was actually written.
+     */
+    @Transactional
+    public void adjustOn(LocalDate date, EntryType type, Long jobId, Long vehicleId, Long customerId,
+                         BigDecimal newTotal, String note) {
+        write(type, jobId, vehicleId, customerId, newTotal, note, null, date);
+    }
+
+    private void write(EntryType type, Long jobId, Long vehicleId, Long customerId, BigDecimal newTotal, String note,
+                       String partsSupplier, LocalDate date) {
         BigDecimal currentNet = netFor(type, jobId);
         BigDecimal delta = newTotal.subtract(currentNet);
 
@@ -54,7 +70,7 @@ public class LedgerService {
         entry.setJobId(jobId);
         entry.setVehicleId(vehicleId);
         entry.setCustomerId(customerId);
-        entry.setDate(LocalDate.now());
+        entry.setDate(date);
         entry.setNote(note);
         entry.setPartsSupplier(partsSupplier);
         entry.setCorrection(currentNet.compareTo(BigDecimal.ZERO) != 0);

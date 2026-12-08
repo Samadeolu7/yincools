@@ -56,6 +56,8 @@
         .actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
         .actions .btn { margin-top: 0; }
         .actions .back { flex: 0 0 auto; width: auto; padding-left: 1.1rem; padding-right: 1.1rem; }
+        .bad-amount { border: 2px solid var(--color-primary); border-radius: var(--radius); padding: 0.7rem 0.85rem;
+            margin-bottom: 1rem; font-weight: 600; }
         .empty { text-align: center; color: var(--color-ink-secondary); border: 2px dashed var(--color-border-subtle);
             border-radius: var(--radius); padding: 1.5rem 1rem; }
         .done-banner { border: 2px solid var(--color-ink); border-radius: var(--radius); padding: 1rem;
@@ -77,6 +79,12 @@
 <div class="progress" th:if="${step != 'done'}">
     <a th:each="i : ${#numbers.sequence(1, steps)}" th:href="@{/close(date=${day}, step=${i})}"
        th:classappend="${i == stepNumber} ? 'current' : (${i < stepNumber} ? 'done' : '')"></a>
+</div>
+
+<div class="bad-amount" th:if="${badAmounts != null}">
+    Couldn't read “<span th:text="${#strings.listJoin(badAmounts, '”, “')}"></span>”
+    as an amount, so <span th:text="${badAmounts.size() == 1} ? 'that line was' : 'those lines were'"></span> left as before.
+    Type a number like 12000, 12,000 or 12k. Everything else was saved.
 </div>
 
 <!-- ============================ STEP 1 ============================ -->

@@ -4,10 +4,13 @@ import com.java.yincools.domain.JobService;
 import com.java.yincools.domain.SupplierService;
 import com.java.yincools.domain.SupplierService.StatementDay;
 import com.java.yincools.domain.model.Job;
+import com.java.yincools.domain.model.LedgerEntry;
 import com.java.yincools.domain.model.PartPurchase;
 import com.java.yincools.domain.model.Supplier;
+import com.java.yincools.persistence.LedgerRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.util.StringUtils;
@@ -32,12 +35,39 @@ public class SupplierAccountController {
 
     private final SupplierService supplierService;
     private final JobService jobService;
+    private final LedgerRepository ledgerRepo;
 
     @GetMapping("/suppliers")
-    public String list(Model model) {
+    public String list(Model model, Authentication auth) {
         model.addAttribute("balances", supplierService.balances());
         model.addAttribute("totalOwed", supplierService.totalOwed());
+        // Read-only history from the old "bought on credit" tick-box. It was owner-only
+        // before, so it stays that way; it isn't folded into any supplier's balance.
+        boolean owner = auth != null && auth.getAuthorities().stream()
+                .anyMatch(a -> "ROLE_OWNER".equals(a.getAuthority()));
+        if (owner) {
+            List<LegacyRow> legacy = ledgerRepo.findByPartsSupplierIsNotNullOrderByDateDescIdDesc().stream()
+                    .map(this::toLegacyRow).toList();
+            model.addAttribute("legacy", legacy);
+            model.addAttribute("legacyTotal", legacy.stream().map(r -> r.entry().getSignedAmount())
+                    .reduce(BigDecimal.ZERO, BigDecimal::add));
+        }
         return "suppliers";
+    }
+
+    private LegacyRow toLegacyRow(LedgerEntry entry) {
+        String label = null;
+        if (entry.getJobId() != null) {
+            Job job = jobService.get(entry.getJobId());
+            String customer = jobService.customerFor(job)
+                    .map(c -> StringUtils.hasText(c.getName()) ? c.getName() : c.getPhone()).orElse(null);
+            label = String.join(" — ", Stream.of(customer, jobService.vehicleLabelFor(job))
+                    .filter(StringUtils::hasText).toList());
+        }
+        return new LegacyRow(entry, StringUtils.hasText(label) ? label : "Shared cost");
+    }
+
+    public record LegacyRow(LedgerEntry entry, String label) {
     }
 
     @GetMapping("/suppliers/{id:\\d+}")
@@ -62,7 +92,12 @@ public class SupplierAccountController {
     public String recordPayment(@PathVariable Long id,
                                 @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
                                 @RequestParam String amount) {
-        BigDecimal total = Amounts.parse(amount);
+        BigDecimal total;
+        try {
+            total = Amounts.parse(amount);
+        } catch (Amounts.BadAmount e) {
+            return "redirect:/suppliers/" + id + "?bad";
+        }
         if (total != null) {
             supplierService.recordPaymentTotal(id, date, total);
         }

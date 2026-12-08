@@ -333,6 +333,59 @@ class DayCloseServiceTest {
         assertThat(close.bannerText()).isNull();
     }
 
+    @Test
+    void bannerIgnoresADayWithOnlyNewJobEntries() {
+        // Jobs typed straight into New Job start immediately but have no quoted parts to ask about.
+        jobService.createJob("Funke", "08030000000", null, "Lexus", null, null,
+                WorkType.REGAS, n(10000), n(2000), null, n(10000));
+
+        assertThat(close.bannerText()).isNull();
+    }
+
+    // ------------------------------------------------------------ closing a past day
+
+    /** A quote from yesterday, accepted and started yesterday -- closed off this morning. */
+    private Job acceptedAndStartedYesterday(DayCloseService morning, LocalDate yesterday) {
+        Quote q = quote("Bode", "Compressor", 60000);
+        Quote saved = quoteRepository.findById(q.getId()).orElseThrow();
+        saved.setDate(yesterday);
+        quoteRepository.save(saved);
+        morning.recordDecisions(yesterday, List.of(new Decision(q.getId(), Outcome.YES, n(80000))));
+        Job job = jobFor(q);
+        morning.markStarted(yesterday, List.of(job.getId()));
+        return job;
+    }
+
+    @Test
+    void partsBoughtYesterdayAreDatedYesterdayEvenWhenClosedThisMorning() {
+        LocalDate yesterday = today.minusDays(1);
+        DayCloseService morning = serviceAt(today, LocalTime.of(8, 0));
+        Job job = acceptedAndStartedYesterday(morning, yesterday);
+        Quote q = quoteRepository.findFirstByConvertedToJobId(job.getId()).orElseThrow();
+
+        morning.savePartCosts(yesterday, List.of(new PartCost(item(q, "Compressor").getId(), n(45000), "Ade Parts")));
+
+        assertThat(ledgerRepository.findByJobIdAndType(job.getId(), EntryType.PARTS_COST))
+                .extracting(e -> e.getDate()).containsOnly(yesterday);
+        assertThat(ledgerRepository.findByTypeAndSupplierIdAndDate(EntryType.SUPPLIER_PURCHASE,
+                supplierId("Ade Parts"), yesterday)).isNotEmpty();
+    }
+
+    @Test
+    void closingYesterdayDoesNotOfferJobsAcceptedFromTodaysQuotes() {
+        LocalDate yesterday = today.minusDays(1);
+        DayCloseService morning = serviceAt(today, LocalTime.of(8, 0));
+        Quote todays = quote("Chidi", "Gas", 15000);
+        morning.recordDecisions(today, List.of(new Decision(todays.getId(), Outcome.YES, null)));
+        Job job = jobFor(todays);
+
+        assertThat(morning.openJobs(yesterday)).isEmpty();
+        morning.markStarted(yesterday, List.of(job.getId()));
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getStartedOn())
+                .as("can't be started before its quote existed").isNull();
+        assertThat(morning.openJobs(today)).extracting(Job::getId).containsExactly(job.getId());
+    }
+
     // ------------------------------------------------------------ follow-through
 
     @Test

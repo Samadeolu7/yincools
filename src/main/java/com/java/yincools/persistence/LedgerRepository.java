@@ -35,4 +35,7 @@ public interface LedgerRepository extends Repository<LedgerEntry, Long> {
     List<LedgerEntry> findByTypeAndSupplierIdAndDate(EntryType type, Long supplierId, LocalDate date);
 
     List<LedgerEntry> findBySupplierIdIsNotNull();
+
+    /** Rows tagged by the old "bought on credit" tick-box, before supplier accounts existed. */
+    List<LedgerEntry> findByPartsSupplierIsNotNullOrderByDateDescIdDesc();
 }

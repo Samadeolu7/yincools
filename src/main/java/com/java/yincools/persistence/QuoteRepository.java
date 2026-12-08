@@ -20,7 +20,7 @@ public interface QuoteRepository extends JpaRepository<Quote, Long> {
 
     Optional<Quote> findFirstByConvertedToJobId(Long jobId);
 
-    List<Quote> findByConvertedToJobIdIsNotNullAndDateGreaterThanEqual(LocalDate since);
+    List<Quote> findByConvertedToJobIdIsNotNullAndDateBetween(LocalDate from, LocalDate to);
 
     long countByDate(LocalDate date);
 }

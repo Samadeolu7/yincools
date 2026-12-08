@@ -32,8 +32,15 @@
                 th:text="${a}" th:attr="onclick=|setAmount('paid', '${a}')|"></button>
     </div>
 
-    <label for="partsCost">Parts cost</label>
-    <input type="text" inputmode="numeric" id="partsCost" name="partsCost" th:value="${partsCost}">
+    <th:block th:if="${partsRecordedOn == null}">
+        <label for="partsCost">Parts cost</label>
+        <input type="text" inputmode="numeric" id="partsCost" name="partsCost" th:value="${partsCost}">
+    </th:block>
+    <p th:if="${partsRecordedOn != null}" style="margin:0.75rem 0">
+        Parts cost <strong th:text="'NGN ' + ${#numbers.formatDecimal(partsCost, 1, 'COMMA', 0, 'POINT')}"></strong>
+        comes from the parts you entered when closing off the day.
+        <a th:href="@{/close(date=${partsRecordedOn}, step=3)}">Change them there</a>.
+    </p>
 
     <button type="submit" class="btn btn-primary">Save changes</button>
 </form>
