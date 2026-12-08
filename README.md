@@ -460,25 +460,11 @@ to Postgres, and passes its healthcheck.
   made to work offline -- they're reads over server data, and failing
   honestly with no signal is fine; only capturing the job/quote was worth the
   complexity.
-- [x] **Credit supplier tagging + reconciliation report.** Not part of the
-  original phase plan -- added because Dad has one regular supplier who
-  extends credit and keeps his own tally, and there was no way to check
-  what Dad agreed to pay against what the supplier later claims. A
-  `LedgerEntry.partsSupplier` field (nullable, only ever set for
-  PARTS_COST entries actually from that supplier) tags a job's parts cost
-  when Dad checks a "Bought on credit from X" box on New Job or Edit Job
-  -- shown only when `app.credit-supplier.name` is actually configured,
-  since there's no supplier structure worth having until there's a real
-  supplier to track. No separate "agreed price" field exists because the
-  parts cost amount Dad already enters *is* that price. Tagging with no
-  amount change (confirming a supplier after the fact, without correcting
-  the cost) still writes a ledger row -- normally a zero-delta adjustment
-  is a no-op, but a supplier tag is itself a fact worth a row even when
-  the number doesn't move. `/suppliers/credit` (owner login only) lists
-  everything tagged within a date range with a running total, for
-  checking against the supplier's own invoice by hand -- deliberately not
-  an auto-diff against a second, supplier-stated number; that's a bigger
-  feature for if this turns out not to be enough.
+- [x] ~~**Credit supplier tagging + reconciliation report.**~~ Removed:
+  the "Bought on credit from X" tick-box on New Job / Edit Job and the
+  owner-only `/suppliers/credit` report were replaced by real suppliers
+  (see the end-of-day close below). `LedgerEntry.partsSupplier` stays on
+  past rows as history; nothing writes it any more.
 - [x] **End-of-day close + supplier accounts + quote follow-through.**
   Dad is now comfortable enough with the app to be asked for more, so the
   "never structure Dad doesn't need" rule is relaxed a notch here.
@@ -515,15 +501,29 @@ to Postgres, and passes its healthcheck.
   *Suppliers* are a real `Supplier` entity, created on first use like
   vehicles. *Who I Owe* (`/suppliers`, a tab on the Owed screen) lists
   balances; `/suppliers/{id}` shows each day bought/paid with the parts and
-  which job they were for, plus a pay form. Open to both logins;
-  `/suppliers/credit` stays owner-only. The older per-job "bought on
-  credit from X" tag is untouched and not counted in these balances.
+  which job they were for, plus a pay form. Open to both logins.
   *Who Went Ahead* (`/insights/quotes`, linked from This Week): for quotes
   in a range -- no answer yet / didn't go ahead / went ahead (not paid,
   part paid, paid), with quoted vs agreed vs paid vs still owed.
   The JVM default time zone is set to `APP_ZONE` (default `Africa/Lagos`)
   at startup, so dates no longer roll over at 1am Lagos time on a UTC
   server.
+- [x] **Telegram bot (one chat).** `telegram/` is a second adapter next to
+  `web/`, talking only to domain services. `TelegramPoller` long-polls
+  `getUpdates` on one background thread (no webhook endpoint to secure);
+  `PaymentBot` handles the conversation; `TelegramSchedule` sends the
+  morning "who owes you" list (08:30) and the 4pm "close off today" nudge
+  (only when the app's own banner would show). Off unless
+  `APP_TELEGRAM_BOT_TOKEN` is set; only `APP_TELEGRAM_CHAT_ID` is listened
+  to (with no chat id yet, `/start` replies with the chat's id).
+  *Payments:* "💰 Payment received" lists everyone who owes (most recent
+  job first) as buttons → All / Half / Type amount → recorded through
+  `JobService.recordPayment` with the new balance and an Undo button.
+  Typing an amount ("20k", "Bode paid 20,000") ranks who it's likely from:
+  a name in the message, then exactly that balance, then at least that
+  balance. Every button carries the paid total it was offered against, so
+  a double tap or a stale button can't record twice, and Undo refuses if
+  anything changed since. "Someone else…" points to the app for now.
 - [ ] **Phase 8 — Later insights** (once real data exists). Regas-due list
   (per-vehicle, unlocked by Phase 1's `Vehicle` entity), monthly profit
   trend, busiest job type.
@@ -556,7 +556,6 @@ to Postgres, and passes its healthcheck.
 | `POST /api/jobs` | JSON, CSRF-exempt: idempotent-by-`clientId` job creation for the offline queue |
 | `POST /api/quotes` | JSON, CSRF-exempt: idempotent-by-`clientId` quote creation for the offline queue |
 | `GET /api/parts/suggestions` | JSON: distinct part names ever used on a quote |
-| `GET /suppliers/credit` | Owner login only (`ROLE_OWNER`, 403 for "shop"): credit-supplier parts cost within a date range, with a running total |
 | `GET /close?date=&step=` | End-of-day close, steps 1-5 (who went ahead, which started, part costs, extras, supplier payments) |
 | `POST /close/{1..5}` | Saves that step and moves on; step 5 also marks the day finished |
 | `GET /suppliers` | Who I Owe: every supplier's balance (both logins) |

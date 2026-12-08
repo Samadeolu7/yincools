@@ -39,8 +39,6 @@ public class BrandingModelAttributes {
     @Value("${app.business.bankers}")
     private String businessBankersRaw;
 
-    @Value("${app.credit-supplier.name}")
-    private String creditSupplierName;
 
     @ModelAttribute("businessName")
     public String businessName() {
@@ -82,8 +80,4 @@ public class BrandingModelAttributes {
         return StringUtils.hasText(businessBankersRaw) ? Arrays.asList(businessBankersRaw.split("\\|")) : List.of();
     }
 
-    @ModelAttribute("creditSupplierName")
-    public String creditSupplierName() {
-        return creditSupplierName;
-    }
 }

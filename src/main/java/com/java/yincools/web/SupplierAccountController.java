@@ -24,9 +24,7 @@ import java.util.stream.Stream;
 /**
  * "Who I owe" -- every supplier and what we owe them, and one supplier's
  * statement (what was bought each day, with the parts, and what was paid)
- * with a pay form. Open to both accounts: Dad is the one paying them. The
- * older owner-only /suppliers/credit report is a separate controller
- * (SupplierController).
+ * with a pay form. Open to both accounts: Dad is the one paying them.
  */
 @Controller
 @RequiredArgsConstructor

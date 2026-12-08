@@ -27,6 +27,9 @@ services:
       - APP_ZONE=${APP_ZONE:-Africa/Lagos}
       - APP_COST_CHECK_START_HOUR=${APP_COST_CHECK_START_HOUR:-16}
       - APP_COST_CHECK_END_HOUR=${APP_COST_CHECK_END_HOUR:-9}
+      - APP_TELEGRAM_BOT_TOKEN=${APP_TELEGRAM_BOT_TOKEN:-}
+      - APP_TELEGRAM_CHAT_ID=${APP_TELEGRAM_CHAT_ID:-}
+      - APP_BASE_URL=${APP_BASE_URL:-}
     depends_on:
       postgres:
         condition: service_healthy
