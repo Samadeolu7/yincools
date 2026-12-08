@@ -75,7 +75,20 @@ public class JobService {
     @Transactional
     public Job createJobFromResolvedIdentity(Long customerId, Long vehicleId, String vehicleNote,
                                               WorkType workType, BigDecimal charge, BigDecimal paid) {
-        return persistJob(customerId, vehicleId, vehicleNote, workType, charge, BigDecimal.ZERO, null, paid, null);
+        Job job = persistJob(customerId, vehicleId, vehicleNote, workType, charge, BigDecimal.ZERO, null, paid, null);
+        // Accepted, not started -- an open job until he says it's started (end-of-day close).
+        job.setStartedOn(null);
+        return jobRepo.save(job);
+    }
+
+    /** Work on an accepted (open) job has begun. Idempotent -- an already-started job keeps its date. */
+    @Transactional
+    public void markStarted(Long jobId, LocalDate startedOn) {
+        Job job = get(jobId);
+        if (job.getStartedOn() == null) {
+            job.setStartedOn(startedOn);
+            jobRepo.save(job);
+        }
     }
 
     /**
@@ -123,6 +136,7 @@ public class JobService {
         job.setVehicleNote(vehicleNote);
         job.setWorkType(workType);
         job.setDate(LocalDate.now());
+        job.setStartedOn(job.getDate());
         job.setCachedCharge(BigDecimal.ZERO);
         job.setCachedPaid(BigDecimal.ZERO);
         job.setCachedBalance(BigDecimal.ZERO);
@@ -163,17 +177,16 @@ public class JobService {
     }
 
     /**
-     * Updates just the parts cost -- used when Dad answers the end-of-day
-     * cost check for a quote that's already a job (CostCheckService), so the
-     * job's profit reflects what the parts really cost. Charge and paid are
-     * untouched.
+     * Updates just the parts cost -- the sum of the job's PartPurchase rows,
+     * set by DayCloseService whenever Dad records what its parts really
+     * cost. Charge and paid are untouched.
      */
     @Transactional
     public void updatePartsCost(Long jobId, BigDecimal newPartsCost) {
         Job job = jobRepo.findById(jobId)
                 .orElseThrow(() -> new IllegalArgumentException("No job with id " + jobId));
         ledgerService.adjust(EntryType.PARTS_COST, jobId, job.getVehicleId(), job.getCustomerId(), newPartsCost,
-                "actual cost of quoted parts");
+                "parts bought (end-of-day close)");
     }
 
     @Transactional

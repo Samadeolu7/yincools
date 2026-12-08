@@ -31,7 +31,7 @@
 
 <p class="empty" th:if="${#lists.isEmpty(balances)}">
     No suppliers yet. They're added automatically when you enter what parts cost on the
-    <a th:href="@{/costs}">Today's Costs</a> screen.
+    <a th:href="@{/close}">end-of-day close</a>.
 </p>
 
 <a class="supplier card" th:each="b : ${balances}" th:href="@{/suppliers/{id}(id=${b.supplier().id})}">
@@ -41,7 +41,7 @@
                   : (${b.owed().signum() == 0} ? 'Settled' : 'In credit ' + ${#numbers.formatDecimal(b.owed().negate(), 1, 'COMMA', 0, 'POINT')})"></span>
 </a>
 
-<a th:href="@{/costs}" class="btn btn-ink-outline">Enter today's costs</a>
+<a th:href="@{/close}" class="btn btn-ink-outline">Close off today</a>
 <div th:replace="~{fragments/bottom-nav :: nav('debtors')}"></div>
 </body>
 </html>

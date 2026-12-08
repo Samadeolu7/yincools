@@ -51,6 +51,16 @@ public class Quote {
     private Long convertedToJobId;
 
     /**
+     * The price actually agreed with the customer when they went ahead --
+     * often negotiated down from the quoted total. Becomes the job's charge.
+     * Null when converted without a stated price (charged the quote total).
+     */
+    private java.math.BigDecimal agreedPrice;
+
+    /** Set when Dad says on the end-of-day close that this customer didn't go ahead. */
+    private LocalDate declinedOn;
+
+    /**
      * Client-generated UUID from the offline quote-capture flow -- same
      * idempotency purpose as Job.clientId: lets a retried submission (phone
      * lost signal before the first response arrived) be recognized as

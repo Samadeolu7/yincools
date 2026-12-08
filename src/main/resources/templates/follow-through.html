@@ -28,6 +28,7 @@
         .q .owes { color: var(--color-primary); font-weight: 700; }
         .badge { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
             padding: 0.2rem 0.45rem; border-radius: var(--radius-sm); border: 2px solid var(--color-ink); white-space: nowrap; }
+        .badge.WAITING { border-style: dotted; color: var(--color-ink-secondary); border-color: var(--color-ink-secondary); }
         .badge.NOT_TAKEN { border-style: dashed; color: var(--color-ink-secondary); border-color: var(--color-ink-secondary); }
         .badge.UNPAID, .badge.PART_PAID { border-color: var(--color-primary); color: var(--color-primary); }
         .badge.PAID { background: var(--color-ink); color: var(--color-surface); }
@@ -58,7 +59,11 @@
     <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.quotedButNotTaken(), 1, 'COMMA', 0, 'POINT')}"></span>
 </div>
 <div class="stat">
-    <span class="label">Charged (jobs from these quotes)</span>
+    <span class="label">Quoted, no answer yet</span>
+    <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.stillWaiting(), 1, 'COMMA', 0, 'POINT')}"></span>
+</div>
+<div class="stat">
+    <span class="label">Agreed (jobs from these quotes)</span>
     <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.totalCharged(), 1, 'COMMA', 0, 'POINT')}"></span>
 </div>
 <div class="stat">
@@ -95,6 +100,8 @@
     <div class="money">
         <span th:text="'Quoted ' + ${#numbers.formatDecimal(f.row().quoted(), 1, 'COMMA', 0, 'POINT')}"></span>
         <th:block th:if="${f.row().charged() != null}">
+            <span th:if="${f.row().charged().compareTo(f.row().quoted()) != 0}"
+                  th:text="' · Agreed ' + ${#numbers.formatDecimal(f.row().charged(), 1, 'COMMA', 0, 'POINT')}"></span>
             <span th:text="' · Paid ' + ${#numbers.formatDecimal(f.row().paid(), 1, 'COMMA', 0, 'POINT')}
                            + ' of ' + ${#numbers.formatDecimal(f.row().charged(), 1, 'COMMA', 0, 'POINT')}"></span>
             <span class="owes" th:if="${f.row().balance().signum() > 0}"

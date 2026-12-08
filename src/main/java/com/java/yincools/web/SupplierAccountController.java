@@ -1,11 +1,10 @@
 package com.java.yincools.web;
 
-import com.java.yincools.domain.CustomerService;
-import com.java.yincools.domain.QuoteService;
+import com.java.yincools.domain.JobService;
 import com.java.yincools.domain.SupplierService;
-import com.java.yincools.domain.SupplierService.StatementLine;
-import com.java.yincools.domain.VehicleService;
-import com.java.yincools.domain.model.Quote;
+import com.java.yincools.domain.SupplierService.StatementDay;
+import com.java.yincools.domain.model.Job;
+import com.java.yincools.domain.model.PartPurchase;
 import com.java.yincools.domain.model.Supplier;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -20,21 +19,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * "Who I owe" -- every supplier and what we owe them, and one supplier's
- * statement (purchases per quote, payments per day) with a pay form.
- * Open to both accounts: Dad is the one paying them. The older owner-only
- * /suppliers/credit report is a separate controller (SupplierController).
+ * statement (what was bought each day, with the parts, and what was paid)
+ * with a pay form. Open to both accounts: Dad is the one paying them. The
+ * older owner-only /suppliers/credit report is a separate controller
+ * (SupplierController).
  */
 @Controller
 @RequiredArgsConstructor
 public class SupplierAccountController {
 
     private final SupplierService supplierService;
-    private final QuoteService quoteService;
-    private final CustomerService customerService;
-    private final VehicleService vehicleService;
+    private final JobService jobService;
 
     @GetMapping("/suppliers")
     public String list(Model model) {
@@ -49,11 +48,13 @@ public class SupplierAccountController {
                             Model model) {
         Supplier supplier = supplierService.get(id);
         LocalDate day = payDate != null ? payDate : LocalDate.now();
-        List<Row> rows = supplierService.statement(id).stream().map(this::toRow).toList();
+        List<DayRow> days = supplierService.statement(id).stream()
+                .map(d -> new DayRow(d, d.parts().stream().map(this::toPartRow).toList()))
+                .toList();
 
         model.addAttribute("supplier", supplier);
         model.addAttribute("owed", supplierService.owedTo(id));
-        model.addAttribute("rows", rows);
+        model.addAttribute("days", days);
         model.addAttribute("payDate", day);
         model.addAttribute("paidOnPayDate", supplierService.paidOn(id, day));
         return "supplier";
@@ -63,7 +64,7 @@ public class SupplierAccountController {
     public String recordPayment(@PathVariable Long id,
                                 @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
                                 @RequestParam String amount) {
-        BigDecimal total = CostCheckController.parseAmount(amount);
+        BigDecimal total = Amounts.parse(amount);
         if (total != null) {
             supplierService.recordPaymentTotal(id, date, total);
         }
@@ -78,24 +79,21 @@ public class SupplierAccountController {
         return "redirect:/suppliers/" + id;
     }
 
-    private Row toRow(StatementLine line) {
-        if (line.payment()) {
-            return new Row(line, "Paid", null);
+    private PartRow toPartRow(PartPurchase purchase) {
+        String forWhom = null;
+        if (purchase.getJobId() != null) {
+            Job job = jobService.get(purchase.getJobId());
+            String customer = jobService.customerFor(job)
+                    .map(c -> StringUtils.hasText(c.getName()) ? c.getName() : c.getPhone()).orElse(null);
+            forWhom = String.join(", ", Stream.of(customer, jobService.vehicleLabelFor(job))
+                    .filter(StringUtils::hasText).toList());
         }
-        Quote quote = quoteService.find(line.quoteId()).orElse(null);
-        if (quote == null) {
-            return new Row(line, "Parts", null);
-        }
-        String customer = quote.getCustomerId() == null ? null
-                : customerService.findById(quote.getCustomerId())
-                        .map(c -> StringUtils.hasText(c.getName()) ? c.getName() : c.getPhone()).orElse(null);
-        String vehicle = vehicleService.labelFor(quote.getVehicleId(), quote.getVehicleNote());
-        String label = String.join(" — ", java.util.stream.Stream.of(customer, vehicle)
-                .filter(StringUtils::hasText).toList());
-        return new Row(line, StringUtils.hasText(label) ? label : String.format("QT-%06d", quote.getId()),
-                "/quotes/" + quote.getId());
+        return new PartRow(purchase, StringUtils.hasText(forWhom) ? forWhom : null);
     }
 
-    public record Row(StatementLine line, String label, String link) {
+    public record DayRow(StatementDay day, List<PartRow> parts) {
+    }
+
+    public record PartRow(PartPurchase purchase, String forWhom) {
     }
 }

@@ -27,6 +27,7 @@ public class FollowThroughService {
     private final JobRepository jobRepo;
 
     public enum Status {
+        WAITING("No answer yet"),
         NOT_TAKEN("Didn't go ahead"),
         UNPAID("Went ahead — not paid"),
         PART_PAID("Went ahead — part paid"),
@@ -53,7 +54,7 @@ public class FollowThroughService {
         }
 
         public long wentAhead() {
-            return rows.stream().filter(r -> r.status() != Status.NOT_TAKEN).count();
+            return rows.stream().filter(r -> r.status() != Status.NOT_TAKEN && r.status() != Status.WAITING).count();
         }
 
         /** Whole-number percentage of quotes that became jobs. */
@@ -67,6 +68,10 @@ public class FollowThroughService {
 
         public BigDecimal quotedButNotTaken() {
             return sum(rows.stream().filter(r -> r.status() == Status.NOT_TAKEN).map(Row::quoted).toList());
+        }
+
+        public BigDecimal stillWaiting() {
+            return sum(rows.stream().filter(r -> r.status() == Status.WAITING).map(Row::quoted).toList());
         }
 
         public BigDecimal totalCharged() {
@@ -103,7 +108,7 @@ public class FollowThroughService {
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
         Job job = quote.getConvertedToJobId() == null ? null : jobRepo.findById(quote.getConvertedToJobId()).orElse(null);
         if (job == null) {
-            return new Row(quote, quoted, Status.NOT_TAKEN, null, null, null);
+            return new Row(quote, quoted, quote.getDeclinedOn() != null ? Status.NOT_TAKEN : Status.WAITING, null, null, null);
         }
         BigDecimal charged = zeroIfNull(job.getCachedCharge());
         BigDecimal paid = zeroIfNull(job.getCachedPaid());

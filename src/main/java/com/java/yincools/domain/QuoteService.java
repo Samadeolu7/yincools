@@ -13,7 +13,6 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -30,7 +29,6 @@ public class QuoteService {
     private final CustomerService customerService;
     private final VehicleService vehicleService;
     private final JobService jobService;
-    private final CostCheckService costCheckService;
 
     /** Same vehicle resolution as JobService.createJob -- a quote is very often for a prospect who isn't a customer yet. */
     @Transactional
@@ -61,7 +59,7 @@ public class QuoteService {
         quote.setDate(LocalDate.now());
         quote = quoteRepo.save(quote);
 
-        saveItems(quote.getId(), items, List.of());
+        replaceItems(quote.getId(), items);
 
         return quote;
     }
@@ -103,15 +101,13 @@ public class QuoteService {
         quote.setWorkType(workType);
         quoteRepo.save(quote);
 
-        List<QuoteItem> previousItems = quoteItemRepo.findByQuoteId(quoteId);
-        quoteItemRepo.deleteAll(previousItems);
-        saveItems(quoteId, items, previousItems);
+        replaceItems(quoteId, items);
 
-        if (quote.getConvertedToJobId() != null) {
+        // A negotiated price (agreedPrice) is what the customer actually agreed
+        // to pay -- re-pricing the quote's lines afterwards doesn't change that.
+        if (quote.getConvertedToJobId() != null && quote.getAgreedPrice() == null) {
             jobService.updateCharge(quote.getConvertedToJobId(), totalFor(quoteId));
         }
-        // Lines may have been removed/renamed -- keep what's owed to suppliers and the job's parts cost in step.
-        costCheckService.syncQuote(quoteId);
 
         return quote;
     }
@@ -123,33 +119,31 @@ public class QuoteService {
         quoteRepo.save(quote);
     }
 
+
     /**
-     * Editing a quote replaces its lines wholesale, but an actual cost/supplier
-     * Dad already answered for a part (end-of-day cost check) must survive
-     * that -- re-pricing what the customer is charged doesn't change what he
-     * paid at the market. Carried over by part name, each previous line used
-     * at most once, so two "Gas" lines keep their own two answers.
+     * Edits lines in place rather than delete-and-recreate: a line keeps its
+     * id when a line with the same part name is still there, so a part
+     * already bought against it (PartPurchase.quoteItemId) stays linked.
+     * Lines that disappear are deleted; any purchase against one keeps its
+     * own part name and simply shows as an extra part from then on.
      */
-    private void saveItems(Long quoteId, List<QuotePartLine> items, List<QuoteItem> previousItems) {
-        List<QuoteItem> unclaimed = new ArrayList<>(previousItems);
+    private void replaceItems(Long quoteId, List<QuotePartLine> items) {
+        List<QuoteItem> unclaimed = new java.util.ArrayList<>(quoteItemRepo.findByQuoteId(quoteId));
         for (QuotePartLine line : items) {
             if (!StringUtils.hasText(line.partName()) || line.amount() == null) {
                 continue;
             }
-            QuoteItem item = new QuoteItem();
+            QuoteItem item = unclaimed.stream()
+                    .filter(old -> old.getPartName() != null && old.getPartName().trim().equalsIgnoreCase(line.partName().trim()))
+                    .findFirst()
+                    .orElseGet(QuoteItem::new);
+            unclaimed.remove(item);
             item.setQuoteId(quoteId);
             item.setPartName(line.partName());
             item.setAmount(line.amount());
-            unclaimed.stream()
-                    .filter(old -> old.getPartName() != null && old.getPartName().trim().equalsIgnoreCase(line.partName().trim()))
-                    .findFirst()
-                    .ifPresent(old -> {
-                        item.setActualCost(old.getActualCost());
-                        item.setSupplierId(old.getSupplierId());
-                        unclaimed.remove(old);
-                    });
             quoteItemRepo.save(item);
         }
+        quoteItemRepo.deleteAll(unclaimed);
     }
 
     /**
@@ -183,31 +177,56 @@ public class QuoteService {
      */
     @Transactional
     public Job convertToJob(Long quoteId) {
+        return convertToJob(quoteId, null);
+    }
+
+    /**
+     * Same as convertToJob(quoteId), charged agreedPrice instead of the
+     * quoted total when given -- the price actually negotiated, asked on
+     * the end-of-day close ("who went ahead, and for how much?"). The job
+     * starts open (not started) either way.
+     */
+    @Transactional
+    public Job convertToJob(Long quoteId, BigDecimal agreedPrice) {
         Quote quote = get(quoteId);
         if (quote.getConvertedToJobId() != null) {
             return jobService.get(quote.getConvertedToJobId());
         }
 
-        BigDecimal total = totalFor(quoteId);
+        BigDecimal charge = agreedPrice != null ? agreedPrice : totalFor(quoteId);
         Job job = jobService.createJobFromResolvedIdentity(
                 quote.getCustomerId(), quote.getVehicleId(), quote.getVehicleNote(),
-                quote.getWorkType(), total, BigDecimal.ZERO);
+                quote.getWorkType(), charge, BigDecimal.ZERO);
 
+        quote.setAgreedPrice(agreedPrice);
+        quote.setDeclinedOn(null);
         quote.setConvertedToJobId(job.getId());
         quoteRepo.save(quote);
         jobService.updateMileage(job.getId(), quote.getMileage());
-        // Costs answered before conversion become the new job's parts cost.
-        costCheckService.syncQuote(quoteId);
         return job;
+    }
+
+    /** The customer didn't go ahead. Ignored for a quote that's already a job. */
+    @Transactional
+    public void decline(Long quoteId, LocalDate on) {
+        Quote quote = get(quoteId);
+        if (quote.getConvertedToJobId() == null) {
+            quote.setDeclinedOn(on);
+            quoteRepo.save(quote);
+        }
+    }
+
+    public Optional<Quote> find(Long quoteId) {
+        return quoteId == null ? Optional.empty() : quoteRepo.findById(quoteId);
+    }
+
+    public Optional<Quote> quoteForJob(Long jobId) {
+        return quoteRepo.findFirstByConvertedToJobId(jobId);
     }
 
     public Quote get(Long quoteId) {
         return quoteRepo.findById(quoteId)
                 .orElseThrow(() -> new IllegalArgumentException("No quote with id " + quoteId));
-    }
-
-    public Optional<Quote> find(Long quoteId) {
-        return quoteId == null ? Optional.empty() : quoteRepo.findById(quoteId);
     }
 
     public List<QuoteItem> itemsFor(Long quoteId) {

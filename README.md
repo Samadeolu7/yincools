@@ -479,42 +479,51 @@ to Postgres, and passes its healthcheck.
   checking against the supplier's own invoice by hand -- deliberately not
   an auto-diff against a second, supplier-stated number; that's a bigger
   feature for if this turns out not to be enough.
-- [x] **End-of-day cost check + supplier accounts + quote follow-through.**
+- [x] **End-of-day close + supplier accounts + quote follow-through.**
   Dad is now comfortable enough with the app to be asked for more, so the
   "never structure Dad doesn't need" rule is relaxed a notch here.
-  *Today's Costs* (`/costs`): for every line quoted on a day, the actual
-  cost and who it was bought from (`QuoteItem.actualCost` /
-  `QuoteItem.supplierId`). Blank = not answered yet, 0 = a real answer
-  (workmanship, own stock). Typing is kept down with a "last time: NGN X
-  from Y — use this" tap per part, one-tap supplier chips that fill every
-  empty supplier, and "Paid all" / "Credit" buttons per supplier. A banner
-  above the bottom nav asks from 4pm (today's quotes) until 9am the next
-  morning (yesterday's) -- `app.cost-check.start-hour` / `end-hour`, Lagos
-  time -- and then goes quiet; older days are reached via History → quote →
-  "Enter actual costs", or the date picker / "days still missing a cost"
-  chips on the screen itself. Editing a quote keeps answered costs (matched
-  by part name).
-  *Suppliers* are now a real `Supplier` entity, created on first use like
-  vehicles. What we owe each one lives in the ledger, not on the supplier:
-  `SUPPLIER_PURCHASE` keyed by (supplier, quote) and `SUPPLIER_PAYMENT`
-  keyed by (supplier, day), both written as "state the new total"
-  adjustments, so re-saving or correcting never double counts. Neither type
-  feeds profit -- profit still comes from `PARTS_COST`, which
-  `CostCheckService.syncQuote` sets on a converted quote's job to the sum
-  of its answered line costs (also on conversion, if costs were answered
-  first). `syncQuote` runs after answering, editing and converting; it's
-  idempotent. *Who I Owe* (`/suppliers`, linked as a tab on the Owed
-  screen) lists balances; `/suppliers/{id}` shows a statement and a "total
-  paid that day" form. Open to both logins (Dad is the one paying);
+  *Close off the day* (`/close`, `DayCloseService`) walks the day in the
+  order it happened, one step per screen, every step skippable and
+  revisitable:
+  1. **Who went ahead?** Each undecided quote (last 30 days): Yes + the
+     agreed price (negotiated -- becomes the job's charge, stored as
+     `Quote.agreedPrice`; later line edits don't overwrite it), No
+     (`Quote.declinedOn`), or Not yet. Yes creates an *open* job.
+  2. **Which jobs started?** Open jobs = converted from a quote, not voided,
+     `Job.startedOn` null. Jobs typed straight into New Job start on their
+     own date (they're already under way).
+  3. **What did the parts cost?** For jobs started that day, each quoted
+     line → cost + supplier, with a "last time: NGN X from Y — use this"
+     tap.
+  4. **Anything else bought?** Extra parts typed in (job, part, cost,
+     supplier), editable/removable.
+  5. **Did you pay the suppliers?** Per supplier: the parts bought, "Paid
+     all" / "Credit", and what we owe them now. Finish marks the day done.
+  Steps 3-4 write `PartPurchase` rows -- the day's list of everything
+  bought. The ledger is re-stated from them after every save: the job's
+  `PARTS_COST` = sum of its purchases (so profit uses real costs), and
+  `SUPPLIER_PURCHASE` keyed by (supplier, day) = that day's purchases from
+  them. Payments are `SUPPLIER_PAYMENT` keyed by (supplier, day) as "total
+  paid that day". All are "adjust to this total", so re-saving never
+  double counts, and neither supplier type feeds profit. Quote lines are
+  now edited in place (same part name keeps its id) so a bought part stays
+  linked; a bought part whose line is edited away shows as an extra.
+  A banner above the bottom nav asks from 4pm (today) until 9am the next
+  morning (yesterday) -- `app.cost-check.start-hour` / `end-hour`, Lagos
+  time -- until that day is finished; outside the window it's quiet and an
+  older day is reached with the date picker on `/close`.
+  *Suppliers* are a real `Supplier` entity, created on first use like
+  vehicles. *Who I Owe* (`/suppliers`, a tab on the Owed screen) lists
+  balances; `/suppliers/{id}` shows each day bought/paid with the parts and
+  which job they were for, plus a pay form. Open to both logins;
   `/suppliers/credit` stays owner-only. The older per-job "bought on
   credit from X" tag is untouched and not counted in these balances.
   *Who Went Ahead* (`/insights/quotes`, linked from This Week): for quotes
-  in a range, how many became jobs, and for those, charged / paid / still
-  owed, filterable by status. Read-only over `Quote.convertedToJobId` and
-  the job cache.
-  The JVM default time zone is now set to `APP_ZONE` (default
-  `Africa/Lagos`) at startup, so dates no longer roll over at 1am Lagos
-  time on a UTC server.
+  in a range -- no answer yet / didn't go ahead / went ahead (not paid,
+  part paid, paid), with quoted vs agreed vs paid vs still owed.
+  The JVM default time zone is set to `APP_ZONE` (default `Africa/Lagos`)
+  at startup, so dates no longer roll over at 1am Lagos time on a UTC
+  server.
 - [ ] **Phase 8 — Later insights** (once real data exists). Regas-due list
   (per-vehicle, unlocked by Phase 1's `Vehicle` entity), monthly profit
   trend, busiest job type.
@@ -548,8 +557,8 @@ to Postgres, and passes its healthcheck.
 | `POST /api/quotes` | JSON, CSRF-exempt: idempotent-by-`clientId` quote creation for the offline queue |
 | `GET /api/parts/suggestions` | JSON: distinct part names ever used on a quote |
 | `GET /suppliers/credit` | Owner login only (`ROLE_OWNER`, 403 for "shop"): credit-supplier parts cost within a date range, with a running total |
-| `GET /costs?date=` | Today's Costs: actual cost + supplier per quoted line, "did you pay them?" per supplier, margin |
-| `POST /costs` | Saves answers and supplier payments for that day; syncs supplier balances and converted jobs' parts cost |
+| `GET /close?date=&step=` | End-of-day close, steps 1-5 (who went ahead, which started, part costs, extras, supplier payments) |
+| `POST /close/{1..5}` | Saves that step and moves on; step 5 also marks the day finished |
 | `GET /suppliers` | Who I Owe: every supplier's balance (both logins) |
 | `GET /suppliers/{id}` | One supplier's statement + record a payment (total paid that day) |
 | `POST /suppliers/{id}/payments`, `/details` | Record/correct a day's payment; edit name/phone |

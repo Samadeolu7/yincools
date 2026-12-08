@@ -14,4 +14,13 @@ public interface QuoteRepository extends JpaRepository<Quote, Long> {
     List<Quote> findByDateBetweenOrderByDateDescIdDesc(LocalDate start, LocalDate end);
 
     Optional<Quote> findByClientId(String clientId);
+
+    /** Undecided quotes -- not converted, not declined -- for "who went ahead?". */
+    List<Quote> findByConvertedToJobIdIsNullAndDeclinedOnIsNullAndDateBetweenOrderByDateDescIdDesc(LocalDate start, LocalDate end);
+
+    Optional<Quote> findFirstByConvertedToJobId(Long jobId);
+
+    List<Quote> findByConvertedToJobIdIsNotNullAndDateGreaterThanEqual(LocalDate since);
+
+    long countByDate(LocalDate date);
 }

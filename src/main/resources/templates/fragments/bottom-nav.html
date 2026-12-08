@@ -12,15 +12,15 @@
 <!--
   The end-of-day cost banner rides along with the nav so every main screen
   shows it without each controller having to pass anything: it calls
-  CostCheckService directly and only renders between 4pm and 9am when
-  there are quoted parts still missing a cost (see bannerText()).
+  DayCloseService directly and only renders between 4pm and 9am while
+  that day's close isn't finished (see bannerText()).
 -->
 <div th:fragment="nav(active)" class="bottom-dock">
-<th:block th:if="${active != 'costs'}" th:with="banner=${@costCheckService.bannerText()}">
+<th:block th:if="${active != 'close'}" th:with="banner=${@dayCloseService.bannerText()}">
     <a th:if="${banner != null}" class="cost-banner"
-       th:href="@{/costs(date=${@costCheckService.dayBeingAsked()})}">
+       th:href="@{/close(date=${@dayCloseService.dayBeingAsked()})}">
         <span th:text="${banner}"></span>
-        <span class="cost-banner-go">Enter →</span>
+        <span class="cost-banner-go">Start →</span>
     </a>
 </th:block>
 <nav class="bottom-nav">

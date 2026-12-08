@@ -124,15 +124,14 @@ public class LedgerService {
     }
 
     /**
-     * What we've bought from a supplier for one quote -- states the new
-     * total, writes the delta, exactly like adjust() but keyed by
-     * (supplierId, quoteId) instead of jobId. Dated the quote's day (when
-     * the parts were bought), not the day the cost was typed in.
+     * Everything bought from a supplier on one day -- states the new total,
+     * writes the delta, exactly like adjust() but keyed by (supplierId, date)
+     * instead of jobId.
      */
     @Transactional
-    public void adjustSupplierPurchase(Long supplierId, Long quoteId, LocalDate date, BigDecimal newTotal, String note) {
-        BigDecimal currentNet = sum(ledgerRepo.findByTypeAndSupplierIdAndQuoteId(EntryType.SUPPLIER_PURCHASE, supplierId, quoteId));
-        writeSupplierDelta(EntryType.SUPPLIER_PURCHASE, supplierId, quoteId, date, newTotal, currentNet, note);
+    public void adjustSupplierPurchase(Long supplierId, LocalDate date, BigDecimal newTotal, String note) {
+        BigDecimal currentNet = sum(ledgerRepo.findByTypeAndSupplierIdAndDate(EntryType.SUPPLIER_PURCHASE, supplierId, date));
+        writeSupplierDelta(EntryType.SUPPLIER_PURCHASE, supplierId, date, newTotal, currentNet, note);
     }
 
     /**
@@ -143,7 +142,7 @@ public class LedgerService {
     @Transactional
     public void adjustSupplierPayment(Long supplierId, LocalDate date, BigDecimal newTotal, String note) {
         BigDecimal currentNet = supplierPaidOn(supplierId, date);
-        writeSupplierDelta(EntryType.SUPPLIER_PAYMENT, supplierId, null, date, newTotal, currentNet, note);
+        writeSupplierDelta(EntryType.SUPPLIER_PAYMENT, supplierId, date, newTotal, currentNet, note);
     }
 
     public BigDecimal supplierPaidOn(Long supplierId, LocalDate date) {
@@ -163,7 +162,7 @@ public class LedgerService {
         return owed;
     }
 
-    private void writeSupplierDelta(EntryType type, Long supplierId, Long quoteId, LocalDate date,
+    private void writeSupplierDelta(EntryType type, Long supplierId, LocalDate date,
                                     BigDecimal newTotal, BigDecimal currentNet, String note) {
         BigDecimal delta = newTotal.subtract(currentNet);
         if (delta.compareTo(BigDecimal.ZERO) == 0) {
@@ -173,7 +172,6 @@ public class LedgerService {
         entry.setType(type);
         entry.setSignedAmount(delta);
         entry.setSupplierId(supplierId);
-        entry.setQuoteId(quoteId);
         entry.setDate(date);
         entry.setNote(note);
         entry.setCorrection(currentNet.compareTo(BigDecimal.ZERO) != 0);

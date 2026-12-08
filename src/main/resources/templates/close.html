@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <title>Close Off the Day</title>
+    <style>
+        h1 { font-size: 1.35rem; margin: 0 0 0.15rem; }
+        .day-line { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem;
+            color: var(--color-ink-secondary); margin-bottom: 0.75rem; }
+        .day-line input { width: auto; margin: 0; padding: 0.35rem 0.5rem; font-size: 0.9rem; }
+        .progress { display: flex; gap: 0.3rem; margin-bottom: 1rem; }
+        .progress a { flex: 1; height: 6px; border-radius: 3px; background: var(--color-border-subtle); }
+        .progress a.done { background: var(--color-ink); }
+        .progress a.current { background: var(--color-primary); }
+        .step-label { font-size: 0.8rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em;
+            color: var(--color-primary); }
+        .ask { color: var(--color-ink-secondary); margin: 0.2rem 0 1rem; }
+        .item { margin-bottom: 0.75rem; padding: 0.85rem; }
+        .item .who { font-weight: 700; }
+        .item .meta { color: var(--color-ink-secondary); font-size: 0.88rem; margin-top: 0.1rem; }
+        .item .meta a { color: var(--color-ink-secondary); }
+        .choice { display: flex; gap: 0.4rem; margin-top: 0.6rem; }
+        .choice label { flex: 1; margin: 0; text-align: center; padding: 0.6rem 0.25rem; border: 2px solid var(--color-ink);
+            border-radius: var(--radius-sm); font-weight: 600; cursor: pointer; background: var(--color-surface); }
+        .choice input { display: none; }
+        .choice input:checked + span { color: var(--color-surface); }
+        .choice label:has(input:checked) { background: var(--color-ink); color: var(--color-surface); }
+        .choice label.yes:has(input:checked) { background: var(--color-primary); border-color: var(--color-primary); }
+        .agreed { margin-top: 0.6rem; display: none; }
+        .item:has(input[value=YES]:checked) .agreed { display: block; }
+        .agreed label { margin: 0 0 0.25rem; font-size: 0.9rem; }
+        .tick { display: flex; align-items: center; gap: 0.75rem; cursor: pointer; }
+        .tick input { width: 1.6rem; height: 1.6rem; margin: 0; flex: 0 0 auto; accent-color: var(--color-primary); }
+        .part { border-top: 1px solid var(--color-border-subtle); padding: 0.6rem 0; }
+        .part-head { display: flex; justify-content: space-between; font-weight: 600; }
+        .part-head .quoted { font-family: var(--font-mono); font-weight: 500; color: var(--color-ink-secondary); font-size: 0.9rem; }
+        .inputs { display: flex; gap: 0.5rem; margin-top: 0.4rem; }
+        .inputs input, .inputs select { margin: 0; }
+        .inputs .cost { flex: 0 0 36%; }
+        .inputs .supplier { flex: 1; }
+        .last-time { margin-top: 0.35rem; font-size: 0.85rem; background: none; border: none; padding: 0;
+            color: var(--color-primary); text-decoration: underline; cursor: pointer; text-align: left; width: auto; }
+        .extra { border: 2px solid var(--color-border-subtle); border-radius: var(--radius); padding: 0.7rem; margin-bottom: 0.6rem; }
+        .extra .remove { font-size: 0.85rem; color: var(--color-ink-secondary); margin-top: 0.4rem; display: flex; gap: 0.4rem; align-items: center; }
+        .extra .remove input { width: auto; margin: 0; }
+        .sum { display: flex; justify-content: space-between; padding: 0.45rem 0; border-bottom: 1px solid var(--color-border-subtle); }
+        .sum .num { font-family: var(--font-mono); }
+        .owed { color: var(--color-primary); font-weight: 700; }
+        .pay-row { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.5rem; }
+        .pay-row input { flex: 1; margin: 0; }
+        .pay-row .quick-pick { flex: 0 0 auto; margin: 0; padding: 0.6rem 0.7rem; font-size: 0.9rem; }
+        .small-list { font-size: 0.88rem; color: var(--color-ink-secondary); margin: 0.3rem 0; padding-left: 1.1rem; }
+        .actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
+        .actions .btn { margin-top: 0; }
+        .actions .back { flex: 0 0 auto; width: auto; padding-left: 1.1rem; padding-right: 1.1rem; }
+        .empty { text-align: center; color: var(--color-ink-secondary); border: 2px dashed var(--color-border-subtle);
+            border-radius: var(--radius); padding: 1.5rem 1rem; }
+        .done-banner { border: 2px solid var(--color-ink); border-radius: var(--radius); padding: 1rem;
+            background: var(--color-surface-muted); font-weight: 700; margin-bottom: 1rem; }
+    </style>
+</head>
+<body class="has-bottom-nav">
+<h1 th:text="${isToday} ? 'Close off today' : 'Close off ' + ${#temporals.format(day, 'EEE d MMM')}">Close off today</h1>
+<form method="get" th:action="@{/close}" class="day-line">
+    <span th:text="${#temporals.format(day, 'EEEE d MMMM')} + (${finished} ? ' · done' : '')"></span>
+    <input type="date" name="date" th:value="${day}" th:max="${today}" onchange="this.form.submit()">
+</form>
+
+<datalist id="supplierNames">
+    <option th:each="s : ${suppliers}" th:value="${s}"></option>
+</datalist>
+
+<!-- progress bar: each segment jumps to that step -->
+<div class="progress" th:if="${step != 'done'}">
+    <a th:each="i : ${#numbers.sequence(1, steps)}" th:href="@{/close(date=${day}, step=${i})}"
+       th:classappend="${i == stepNumber} ? 'current' : (${i < stepNumber} ? 'done' : '')"></a>
+</div>
+
+<!-- ============================ STEP 1 ============================ -->
+<th:block th:if="${step == '1'}">
+    <div class="step-label">Step 1 of 5</div>
+    <h2 style="margin:0.1rem 0 0">Who went ahead?</h2>
+    <p class="ask">For each quote: did the customer go ahead, and for how much in the end?</p>
+
+    <p class="empty" th:if="${#lists.isEmpty(quotes)}">No quotes waiting for an answer.</p>
+
+    <form method="post" th:action="@{/close/1}">
+        <input type="hidden" name="date" th:value="${day}">
+        <div class="item card" th:each="q : ${quotes}">
+            <div class="who" th:text="${q.label()}"></div>
+            <div class="meta">
+                <a th:href="@{/quotes/{id}(id=${q.quote().id})}"
+                   th:text="${#temporals.format(q.quote().date, 'EEE d MMM')} + ' · ' + ${q.quote().workType}
+                            + ' · quoted NGN ' + ${#numbers.formatDecimal(q.total(), 1, 'COMMA', 0, 'POINT')}"></a>
+            </div>
+            <div class="choice">
+                <label class="yes"><input type="radio" th:name="'outcome_' + ${q.quote().id}" value="YES"><span>Yes</span></label>
+                <label><input type="radio" th:name="'outcome_' + ${q.quote().id}" value="NO"><span>No</span></label>
+                <label><input type="radio" th:name="'outcome_' + ${q.quote().id}" value="LATER" checked><span>Not yet</span></label>
+            </div>
+            <div class="agreed">
+                <label th:for="'price_' + ${q.quote().id}">Agreed price</label>
+                <input type="text" inputmode="numeric" th:id="'price_' + ${q.quote().id}" th:name="'price_' + ${q.quote().id}"
+                       th:value="${#numbers.formatDecimal(q.total(), 1, 'NONE', 0, 'POINT')}">
+            </div>
+        </div>
+        <button type="submit" class="btn btn-primary">Next: which jobs started?</button>
+    </form>
+</th:block>
+
+<!-- ============================ STEP 2 ============================ -->
+<th:block th:if="${step == '2'}">
+    <div class="step-label">Step 2 of 5</div>
+    <h2 style="margin:0.1rem 0 0">Which jobs started?</h2>
+    <p class="ask">These customers have agreed. Tick the ones you started work on.</p>
+
+    <p class="empty" th:if="${#lists.isEmpty(openJobs)}">No accepted jobs waiting to start.</p>
+    <p class="hint" th:if="${startedCount > 0}"
+       th:text="${startedCount} + ' job(s) already marked as started on this day.'"></p>
+
+    <form method="post" th:action="@{/close/2}">
+        <input type="hidden" name="date" th:value="${day}">
+        <label class="item card tick" th:each="j : ${openJobs}">
+            <input type="checkbox" name="started" th:value="${j.job().id}">
+            <span>
+                <span class="who" th:text="${j.label()}"></span>
+                <span class="meta" style="display:block"
+                      th:text="'Agreed ' + ${#temporals.format(j.job().date, 'EEE d MMM')} + ' · ' + ${j.job().workType}
+                               + ' · NGN ' + ${#numbers.formatDecimal(j.job().cachedCharge, 1, 'COMMA', 0, 'POINT')}"></span>
+            </span>
+        </label>
+        <div class="actions">
+            <a class="btn btn-ink-outline back" th:href="@{/close(date=${day}, step=1)}">Back</a>
+            <button type="submit" class="btn btn-primary">Next: parts</button>
+        </div>
+    </form>
+</th:block>
+
+<!-- ============================ STEP 3 ============================ -->
+<th:block th:if="${step == '3'}">
+    <div class="step-label">Step 3 of 5</div>
+    <h2 style="margin:0.1rem 0 0">What did the parts cost?</h2>
+    <p class="ask">For each job you started: what each part really cost you, and where you bought it.</p>
+
+    <p class="empty" th:if="${#lists.isEmpty(started)}">No jobs started on this day.</p>
+
+    <form method="post" th:action="@{/close/3}" id="partsForm">
+        <input type="hidden" name="date" th:value="${day}">
+        <div class="item card" th:each="s : ${started}" th:if="${!#lists.isEmpty(s.started().quotedParts())}">
+            <div class="who" th:text="${s.label()}"></div>
+            <div class="meta" th:text="${s.started().job().workType} + ' · agreed NGN '
+                    + ${#numbers.formatDecimal(s.started().job().cachedCharge, 1, 'COMMA', 0, 'POINT')}"></div>
+            <div class="part" th:each="p : ${s.started().quotedParts()}">
+                <input type="hidden" name="itemId" th:value="${p.item().id}">
+                <div class="part-head">
+                    <span th:text="${p.item().partName}"></span>
+                    <span class="quoted" th:text="'quoted ' + ${#numbers.formatDecimal(p.item().amount, 1, 'COMMA', 0, 'POINT')}"></span>
+                </div>
+                <div class="inputs">
+                    <input class="cost" type="text" inputmode="numeric" name="cost" placeholder="Cost"
+                           th:value="${p.purchase() != null} ? ${#numbers.formatDecimal(p.purchase().cost, 1, 'NONE', 0, 'POINT')} : ''">
+                    <input class="supplier" type="text" name="supplier" list="supplierNames" autocomplete="off"
+                           placeholder="Supplier (blank = own stock)"
+                           th:value="${p.purchase() != null and p.purchase().supplierId != null} ? ${@supplierService.get(p.purchase().supplierId).name} : ''">
+                </div>
+                <button type="button" class="last-time" th:if="${p.lastCost() != null}"
+                        th:attr="data-cost=${#numbers.formatDecimal(p.lastCost(), 1, 'NONE', 0, 'POINT')},data-supplier=${p.lastSupplierName()}"
+                        th:text="'Last time: NGN ' + ${#numbers.formatDecimal(p.lastCost(), 1, 'COMMA', 0, 'POINT')}
+                                 + (${p.lastSupplierName() != null} ? ' from ' + ${p.lastSupplierName()} : '') + ' — use this'"></button>
+            </div>
+        </div>
+        <p class="hint" th:if="${!#lists.isEmpty(started)}">0 = cost you nothing (labour, already had it). Blank = don't know yet.</p>
+        <div class="actions">
+            <a class="btn btn-ink-outline back" th:href="@{/close(date=${day}, step=2)}">Back</a>
+            <button type="submit" class="btn btn-primary">Next: anything else?</button>
+        </div>
+    </form>
+</th:block>
+
+<!-- ============================ STEP 4 ============================ -->
+<th:block th:if="${step == '4'}">
+    <div class="step-label">Step 4 of 5</div>
+    <h2 style="margin:0.1rem 0 0">Anything else you bought?</h2>
+    <p class="ask">Extra parts that weren't on the quote — type the part, cost and supplier.</p>
+
+    <p class="empty" th:if="${#lists.isEmpty(started)}">No jobs started on this day, so there's nothing to add parts to.</p>
+
+    <form method="post" th:action="@{/close/4}" th:if="${!#lists.isEmpty(started)}" id="extrasForm">
+        <input type="hidden" name="date" th:value="${day}">
+
+        <th:block th:each="s : ${started}">
+            <div class="extra" th:each="e : ${s.started().extras()}">
+                <input type="hidden" name="extraId" th:value="${e.id}">
+                <select name="extraJob">
+                    <option th:each="o : ${started}" th:value="${o.started().job().id}" th:text="${o.label()}"
+                            th:selected="${o.started().job().id == e.jobId}"></option>
+                </select>
+                <input type="text" name="extraPart" th:value="${e.partName}" placeholder="Part" style="margin-top:0.4rem">
+                <div class="inputs">
+                    <input class="cost" type="text" inputmode="numeric" name="extraCost"
+                           th:value="${#numbers.formatDecimal(e.cost, 1, 'NONE', 0, 'POINT')}" placeholder="Cost">
+                    <input class="supplier" type="text" name="extraSupplier" list="supplierNames" autocomplete="off"
+                           th:value="${e.supplierId != null} ? ${@supplierService.get(e.supplierId).name} : ''"
+                           placeholder="Supplier (blank = own stock)">
+                </div>
+                <label class="remove"><input type="checkbox" name="removeId" th:value="${e.id}"> Remove this</label>
+            </div>
+        </th:block>
+
+        <div class="extra new-extra">
+            <input type="hidden" name="extraId" value="">
+            <select name="extraJob">
+                <option th:each="o : ${started}" th:value="${o.started().job().id}" th:text="${o.label()}"></option>
+            </select>
+            <input type="text" name="extraPart" placeholder="Part (e.g. O-rings, relay)" style="margin-top:0.4rem">
+            <div class="inputs">
+                <input class="cost" type="text" inputmode="numeric" name="extraCost" placeholder="Cost">
+                <input class="supplier" type="text" name="extraSupplier" list="supplierNames" autocomplete="off"
+                       placeholder="Supplier (blank = own stock)">
+            </div>
+        </div>
+        <button type="button" class="btn btn-ink-outline" id="addExtra">+ Another part</button>
+
+        <div class="actions">
+            <a class="btn btn-ink-outline back" th:href="@{/close(date=${day}, step=3)}">Back</a>
+            <button type="submit" class="btn btn-primary">Next: suppliers</button>
+        </div>
+    </form>
+    <div class="actions" th:if="${#lists.isEmpty(started)}">
+        <a class="btn btn-ink-outline back" th:href="@{/close(date=${day}, step=3)}">Back</a>
+        <a class="btn btn-primary" th:href="@{/close(date=${day}, step=5)}">Next: suppliers</a>
+    </div>
+</th:block>
+
+<!-- ============================ STEP 5 ============================ -->
+<th:block th:if="${step == '5'}">
+    <div class="step-label">Step 5 of 5</div>
+    <h2 style="margin:0.1rem 0 0">Did you pay the suppliers?</h2>
+    <p class="ask">Anything you didn't pay is added to what you owe them.</p>
+
+    <p class="empty" th:if="${#lists.isEmpty(supplierDays)}">Nothing bought from a supplier on this day.</p>
+
+    <form method="post" th:action="@{/close/5}">
+        <input type="hidden" name="date" th:value="${day}">
+        <div class="item card" th:each="sd : ${supplierDays}">
+            <div class="who"><a th:href="@{/suppliers/{id}(id=${sd.supplier().id})}" style="color:inherit" th:text="${sd.supplier().name}"></a></div>
+            <ul class="small-list">
+                <li th:each="p : ${sd.parts()}" th:text="${p.partName} + ' — ' + ${#numbers.formatDecimal(p.cost, 1, 'COMMA', 0, 'POINT')}"></li>
+            </ul>
+            <div class="sum"><span>Bought this day</span>
+                <span class="num" th:text="'NGN ' + ${#numbers.formatDecimal(sd.bought(), 1, 'COMMA', 0, 'POINT')}"></span></div>
+            <input type="hidden" name="paySupplierId" th:value="${sd.supplier().id}">
+            <div class="pay-row">
+                <input type="text" inputmode="numeric" name="paid" placeholder="Paid them this day"
+                       th:value="${sd.paidThatDay().signum() != 0} ? ${#numbers.formatDecimal(sd.paidThatDay(), 1, 'NONE', 0, 'POINT')} : ''">
+                <button type="button" class="quick-pick pay-all"
+                        th:attr="data-amount=${#numbers.formatDecimal(sd.bought(), 1, 'NONE', 0, 'POINT')}">Paid all</button>
+                <button type="button" class="quick-pick pay-none">Credit</button>
+            </div>
+            <div class="sum" style="border:none"><span>You owe them now</span>
+                <span class="num owed" th:text="'NGN ' + ${#numbers.formatDecimal(sd.owedNow(), 1, 'COMMA', 0, 'POINT')}"></span></div>
+        </div>
+        <div class="hint" th:if="${!#lists.isEmpty(noSupplierParts)}"
+             th:text="'Also bought with no supplier: ' + ${#strings.listJoin(noSupplierParts.![partName], ', ')}"></div>
+        <div class="actions">
+            <a class="btn btn-ink-outline back" th:href="@{/close(date=${day}, step=4)}">Back</a>
+            <button type="submit" class="btn btn-primary">Finish</button>
+        </div>
+    </form>
+</th:block>
+
+<!-- ============================ DONE ============================ -->
+<th:block th:if="${step == 'done'}">
+    <div class="done-banner">Done — the day is closed off. You can come back and change anything.</div>
+    <div class="item card" th:each="s : ${started}">
+        <div class="who" th:text="${s.label()}"></div>
+        <div class="sum"><span>Agreed</span><span class="num" th:text="'NGN ' + ${#numbers.formatDecimal(s.started().job().cachedCharge, 1, 'COMMA', 0, 'POINT')}"></span></div>
+        <div class="sum"><span>Parts cost</span><span class="num" th:text="'NGN ' + ${#numbers.formatDecimal(s.started().partsCost(), 1, 'COMMA', 0, 'POINT')}"></span></div>
+        <div class="sum" style="border:none"><span><b>Left after parts</b></span><span class="num owed"
+              th:text="'NGN ' + ${#numbers.formatDecimal(s.started().job().cachedCharge.subtract(s.started().partsCost()), 1, 'COMMA', 0, 'POINT')}"></span></div>
+    </div>
+    <div class="item card" th:each="sd : ${supplierDays}">
+        <div class="sum" style="border:none"><span th:text="'Owe ' + ${sd.supplier().name}"></span>
+            <span class="num owed" th:text="'NGN ' + ${#numbers.formatDecimal(sd.owedNow(), 1, 'COMMA', 0, 'POINT')}"></span></div>
+    </div>
+    <a class="btn btn-ink-outline" th:href="@{/close(date=${day}, step=1)}">Go through it again</a>
+    <a class="btn btn-ink-outline" th:href="@{/suppliers}">Who I owe</a>
+</th:block>
+
+<script>
+    (function () {
+        document.querySelectorAll('.last-time').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                var part = btn.closest('.part');
+                part.querySelector('input.cost').value = btn.dataset.cost;
+                if (btn.dataset.supplier) part.querySelector('input.supplier').value = btn.dataset.supplier;
+            });
+        });
+        document.querySelectorAll('.pay-all').forEach(function (btn) {
+            btn.addEventListener('click', function () { btn.closest('.pay-row').querySelector('input').value = btn.dataset.amount; });
+        });
+        document.querySelectorAll('.pay-none').forEach(function (btn) {
+            btn.addEventListener('click', function () { btn.closest('.pay-row').querySelector('input').value = '0'; });
+        });
+        var add = document.getElementById('addExtra');
+        if (add) {
+            add.addEventListener('click', function () {
+                var rows = document.querySelectorAll('.new-extra');
+                var last = rows[rows.length - 1];
+                var copy = last.cloneNode(true);
+                copy.querySelectorAll('input[type=text]').forEach(function (i) { i.value = ''; });
+                copy.querySelector('select').value = last.querySelector('select').value;
+                last.after(copy);
+                copy.querySelector('input[name=extraPart]').focus();
+            });
+        }
+    })();
+</script>
+<div th:replace="~{fragments/bottom-nav :: nav('close')}"></div>
+</body>
+</html>

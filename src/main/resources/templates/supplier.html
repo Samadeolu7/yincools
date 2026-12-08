@@ -11,6 +11,14 @@
         .owed { font-family: var(--font-mono); font-size: 1.3rem; font-weight: 700; color: var(--color-primary); margin-bottom: 1rem; }
         .saved { border: 2px solid var(--color-ink); background: var(--color-surface-muted); border-radius: var(--radius);
             padding: 0.8rem; font-weight: 600; margin-bottom: 1rem; }
+        .day { padding: 0.6rem 0; border-bottom: 1px solid var(--color-border-subtle); }
+        .day-head { display: flex; justify-content: space-between; font-weight: 600; }
+        .day-head .amt + .amt { margin-left: 0.5rem; }
+        .amt { font-family: var(--font-mono); white-space: nowrap; }
+        .amt.paid { color: var(--color-ink-secondary); font-weight: 500; }
+        .part { display: flex; justify-content: space-between; gap: 0.5rem; font-size: 0.9rem; padding-top: 0.3rem;
+            color: var(--color-ink-secondary); }
+        .part .for { color: var(--color-ink-secondary); }
         .row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0;
             border-bottom: 1px solid var(--color-border-subtle); }
         .row .date { color: var(--color-ink-secondary); font-size: 0.85rem; }
@@ -57,16 +65,25 @@
 
 <section>
     <h2>History</h2>
-    <p class="hint" th:if="${#lists.isEmpty(rows)}">Nothing yet.</p>
-    <div class="row" th:each="r : ${rows}" th:classappend="${r.line().payment()} ? 'payment'">
-        <div>
-            <div class="date" th:text="${#temporals.format(r.line().date(), 'EEE d MMM yyyy')}"></div>
-            <div class="what">
-                <a th:if="${r.link() != null}" th:href="@{${r.link()}}" th:text="${r.label()}"></a>
-                <span th:if="${r.link() == null}" th:text="${r.label()}"></span>
-            </div>
+    <p class="hint" th:if="${#lists.isEmpty(days)}">Nothing yet.</p>
+    <div class="day" th:each="d : ${days}">
+        <div class="day-head">
+            <span class="date" th:text="${#temporals.format(d.day().date(), 'EEE d MMM yyyy')}"></span>
+            <span>
+                <span class="amt" th:if="${d.day().bought().signum() != 0}"
+                      th:text="'+ ' + ${#numbers.formatDecimal(d.day().bought(), 1, 'COMMA', 0, 'POINT')}"></span>
+                <span class="amt paid" th:if="${d.day().paid().signum() != 0}"
+                      th:text="'paid ' + ${#numbers.formatDecimal(d.day().paid(), 1, 'COMMA', 0, 'POINT')}"></span>
+            </span>
         </div>
-        <span class="amt" th:text="(${r.line().payment()} ? '− ' : '+ ') + ${#numbers.formatDecimal(r.line().amount(), 1, 'COMMA', 0, 'POINT')}"></span>
+        <div class="part" th:each="p : ${d.parts()}">
+            <span>
+                <span th:text="${p.purchase().partName}"></span>
+                <a class="for" th:if="${p.forWhom() != null}" th:href="@{/jobs/{id}/edit(id=${p.purchase().jobId})}"
+                   th:text="' — ' + ${p.forWhom()}"></a>
+            </span>
+            <span class="amt" th:text="${#numbers.formatDecimal(p.purchase().cost, 1, 'COMMA', 0, 'POINT')}"></span>
+        </div>
     </div>
 </section>
 
