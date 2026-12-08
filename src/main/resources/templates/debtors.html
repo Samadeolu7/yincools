@@ -40,6 +40,15 @@
 </div>
 <h1>Who Owes Me</h1>
 
+<th:block th:with="open=${@paymentMatchService.openUnmatched()}">
+<a class="debtor card" th:if="${!#lists.isEmpty(open)}"
+   th:href="@{/payments/unmatched}" style="border-color:var(--color-primary)">
+    <div class="name" th:text="'⏸ Money to match (' + ${#lists.size(open)} + ')'"></div>
+    <div class="job">Put aside on Telegram — say who it was from</div>
+    <div class="balance" th:text="'NGN ' + ${#numbers.formatDecimal(@paymentMatchService.openUnmatchedTotal(), 1, 'COMMA', 0, 'POINT')}"></div>
+</a>
+</th:block>
+
 <p class="empty" th:if="${#lists.isEmpty(debtors)}">Nobody owes you anything right now.</p>
 
 <a class="debtor card" th:each="d : ${debtors}" th:href="@{/jobs/{id}/edit(id=${d.job().id})}">

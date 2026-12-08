@@ -11,6 +11,7 @@ import com.java.yincools.domain.model.PartPurchase;
 import com.java.yincools.domain.model.Quote;
 import com.java.yincools.domain.model.QuoteItem;
 import com.java.yincools.domain.model.Supplier;
+import com.java.yincools.domain.model.UnmatchedPayment;
 import com.java.yincools.domain.model.WorkType;
 import com.java.yincools.persistence.CustomerRepository;
 import com.java.yincools.persistence.DayCloseRepository;
@@ -20,6 +21,7 @@ import com.java.yincools.persistence.PartPurchaseRepository;
 import com.java.yincools.persistence.QuoteItemRepository;
 import com.java.yincools.persistence.QuoteRepository;
 import com.java.yincools.persistence.SupplierRepository;
+import com.java.yincools.persistence.UnmatchedPaymentRepository;
 import com.java.yincools.persistence.VehicleRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -51,6 +53,7 @@ class DayCloseServiceTest {
     @Autowired private SupplierRepository supplierRepository;
     @Autowired private PartPurchaseRepository purchaseRepository;
     @Autowired private DayCloseRepository dayCloseRepository;
+    @Autowired private UnmatchedPaymentRepository unmatchedRepository;
 
     private LedgerService ledgerService;
     private JobService jobService;
@@ -78,7 +81,7 @@ class DayCloseServiceTest {
         followThrough = new FollowThroughService(quoteRepository, quoteItemRepository, jobRepository);
         Clock clock = Clock.fixed(date.atTime(time).atZone(ZONE).toInstant(), ZONE);
         return new DayCloseService(quoteRepository, quoteItemRepository, jobRepository, purchaseRepository,
-                dayCloseRepository, quoteService, jobService, supplierService, ledgerService, 16, 9, ZONE, clock);
+                dayCloseRepository, quoteService, jobService, supplierService, ledgerService, unmatchedRepository, 16, 9, ZONE, clock);
     }
 
     // ------------------------------------------------------------ helpers
@@ -330,6 +333,20 @@ class DayCloseServiceTest {
 
     @Test
     void bannerStaysQuietOnADayWithNothingToAsk() {
+        assertThat(close.bannerText()).isNull();
+    }
+
+    @Test
+    void bannerAsksAboutMoneyPutAsideEvenOnAnOtherwiseQuietDay() {
+        UnmatchedPayment parked = new UnmatchedPayment();
+        parked.setAmount(n(20000));
+        parked.setReceivedOn(today);
+        unmatchedRepository.save(parked);
+
+        assertThat(close.bannerText()).endsWith("and 1 payment to match");
+
+        parked.setDismissed(true);
+        unmatchedRepository.save(parked);
         assertThat(close.bannerText()).isNull();
     }
 

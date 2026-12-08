@@ -56,6 +56,7 @@
         .actions { display: flex; gap: 0.5rem; margin-top: 1rem; }
         .actions .btn { margin-top: 0; }
         .actions .back { flex: 0 0 auto; width: auto; padding-left: 1.1rem; padding-right: 1.1rem; }
+        .to-match { display: block; text-decoration: none; color: var(--color-ink); border-color: var(--color-primary); }
         .bad-amount { border: 2px solid var(--color-primary); border-radius: var(--radius); padding: 0.7rem 0.85rem;
             margin-bottom: 1rem; font-weight: 600; }
         .empty { text-align: center; color: var(--color-ink-secondary); border: 2px dashed var(--color-border-subtle);
@@ -89,6 +90,12 @@
 
 <!-- ============================ STEP 1 ============================ -->
 <th:block th:if="${step == '1'}">
+    <th:block th:with="toMatch=${@dayCloseService.moneyToMatch()}">
+    <a class="item card to-match" th:if="${toMatch > 0}" th:href="@{/payments/unmatched}">
+        <div class="who" th:text="'⏸ ' + ${toMatch} + (${toMatch == 1} ? ' payment' : ' payments') + ' put aside on Telegram'"></div>
+        <div class="meta">Say who it was from → it's then counted as paid on the day it came in.</div>
+    </a>
+    </th:block>
     <div class="step-label">Step 1 of 5</div>
     <h2 style="margin:0.1rem 0 0">Who went ahead?</h2>
     <p class="ask">For each quote: did the customer go ahead, and for how much in the end?</p>

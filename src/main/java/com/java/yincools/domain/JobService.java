@@ -171,6 +171,15 @@ public class JobService {
                 newPartsCost, "parts bought (end-of-day close)");
     }
 
+    /** Same as recordPayment, but dated the day the money came in (a payment matched up later). */
+    @Transactional
+    public void recordPaymentOn(Long jobId, BigDecimal amountPaidTotal, LocalDate receivedOn) {
+        Job job = jobRepo.findById(jobId)
+                .orElseThrow(() -> new IllegalArgumentException("No job with id " + jobId));
+        ledgerService.adjustOn(receivedOn, EntryType.PAYMENT, jobId, job.getVehicleId(), job.getCustomerId(),
+                amountPaidTotal, "matched later");
+    }
+
     @Transactional
     public void recordPayment(Long jobId, BigDecimal amountPaidTotal) {
         Job job = jobRepo.findById(jobId)

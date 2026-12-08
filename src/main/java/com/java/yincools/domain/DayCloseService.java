@@ -11,6 +11,7 @@ import com.java.yincools.persistence.JobRepository;
 import com.java.yincools.persistence.PartPurchaseRepository;
 import com.java.yincools.persistence.QuoteItemRepository;
 import com.java.yincools.persistence.QuoteRepository;
+import com.java.yincools.persistence.UnmatchedPaymentRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -75,6 +76,7 @@ public class DayCloseService {
     private final JobService jobService;
     private final SupplierService supplierService;
     private final LedgerService ledgerService;
+    private final UnmatchedPaymentRepository unmatchedRepo;
     private final int startHour;
     private final int endHour;
     private final ZoneId zone;
@@ -84,18 +86,19 @@ public class DayCloseService {
     public DayCloseService(QuoteRepository quoteRepo, QuoteItemRepository quoteItemRepo, JobRepository jobRepo,
                            PartPurchaseRepository purchaseRepo, DayCloseRepository dayCloseRepo,
                            QuoteService quoteService, JobService jobService, SupplierService supplierService,
-                           LedgerService ledgerService,
+                           LedgerService ledgerService, UnmatchedPaymentRepository unmatchedRepo,
                            @Value("${app.cost-check.start-hour:16}") int startHour,
                            @Value("${app.cost-check.end-hour:9}") int endHour,
                            @Value("${app.zone:Africa/Lagos}") String zone) {
         this(quoteRepo, quoteItemRepo, jobRepo, purchaseRepo, dayCloseRepo, quoteService, jobService, supplierService,
-                ledgerService, startHour, endHour, ZoneId.of(zone), Clock.system(ZoneId.of(zone)));
+                ledgerService, unmatchedRepo, startHour, endHour, ZoneId.of(zone), Clock.system(ZoneId.of(zone)));
     }
 
     DayCloseService(QuoteRepository quoteRepo, QuoteItemRepository quoteItemRepo, JobRepository jobRepo,
                     PartPurchaseRepository purchaseRepo, DayCloseRepository dayCloseRepo,
                     QuoteService quoteService, JobService jobService, SupplierService supplierService,
-                    LedgerService ledgerService, int startHour, int endHour, ZoneId zone, Clock clock) {
+                    LedgerService ledgerService, UnmatchedPaymentRepository unmatchedRepo,
+                    int startHour, int endHour, ZoneId zone, Clock clock) {
         this.quoteRepo = quoteRepo;
         this.quoteItemRepo = quoteItemRepo;
         this.jobRepo = jobRepo;
@@ -105,6 +108,7 @@ public class DayCloseService {
         this.jobService = jobService;
         this.supplierService = supplierService;
         this.ledgerService = ledgerService;
+        this.unmatchedRepo = unmatchedRepo;
         this.startHour = startHour;
         this.endHour = endHour;
         this.zone = zone;
@@ -385,14 +389,22 @@ public class DayCloseService {
         if (day == null || isFinished(day)) {
             return null;
         }
+        int toMatch = moneyToMatch();
         boolean anythingToAsk = quoteRepo.countByDate(day) > 0
                 || !openJobs(day).isEmpty()
-                || !startedJobs(day).isEmpty();
+                || !startedJobs(day).isEmpty()
+                || toMatch > 0;
         if (!anythingToAsk) {
             return null;
         }
         String when = day.equals(today()) ? "today" : "yesterday";
-        return "Close off " + when + ": who went ahead, what started, what you bought";
+        return "Close off " + when + ": who went ahead, what started, what you bought"
+                + (toMatch == 0 ? "" : toMatch == 1 ? " — and 1 payment to match" : " — and " + toMatch + " payments to match");
+    }
+
+    /** Payments put aside from Telegram that still need saying who they were from. */
+    public int moneyToMatch() {
+        return unmatchedRepo.findByMatchedJobIdIsNullAndDismissedFalseOrderByReceivedOnAscIdAsc().size();
     }
 
     public LocalDate today() {

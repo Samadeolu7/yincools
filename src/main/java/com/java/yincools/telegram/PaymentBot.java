@@ -1,9 +1,11 @@
 package com.java.yincools.telegram;
 
 import com.java.yincools.domain.DayCloseService;
-import com.java.yincools.domain.InsightService;
 import com.java.yincools.domain.JobService;
+import com.java.yincools.domain.PaymentMatchService;
 import com.java.yincools.domain.model.Job;
+import com.java.yincools.domain.model.Quote;
+import com.java.yincools.domain.model.UnmatchedPayment;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -12,14 +14,15 @@ import tools.jackson.databind.JsonNode;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
-import java.util.Comparator;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -32,12 +35,24 @@ import java.util.regex.Pattern;
  *  - Typing an amount ("20k", "Bode paid 20,000") → the bot guesses who sent
  *    it: a name in the message first, then someone owing exactly that, then
  *    anyone owing at least that -- tap to record.
- *  - Mornings: who owes you. 4pm: a nudge to close off the day.
+ *  - "Someone else…" when they're not on the list: search by name, plate or
+ *    phone; a deposit on a quote nobody has answered yet; put it aside to
+ *    sort out later (see UnmatchedPayment); or not a customer payment.
+ *  - Mornings: who owes you, and any money still put aside. 4pm: a nudge to
+ *    close off the day.
  *
  * Payments go through JobService.recordPayment like the Edit Job screen
  * ("new total paid"), so they're ledger entries like any other. Each button
  * carries the paid total it was offered against, so a double tap or a stale
  * button can't record the same payment twice.
+ *
+ * Callback data (Telegram caps it at 64 bytes; [amt] = optional amount):
+ *   w[:amt] who paid · j:job pick · pa:job:amt:paidBefore record · ty:job type ·
+ *   un:job:before:after undo · o[:amt] someone else · s[:amt] search ·
+ *   qs[:amt] quotes waiting · q:quote pick · qa:quote:amt deposit · qt:quote type ·
+ *   pk[:amt] put aside · nc not a customer payment · x cancel ·
+ *   um next put-aside · mu:u:job match it · uq:u quotes for it · mq:u:quote match to quote ·
+ *   nu:u not a customer payment · ux later
  */
 @Component
 public class PaymentBot {
@@ -47,27 +62,36 @@ public class PaymentBot {
     static final String PAYMENT_BUTTON = "💰 Payment received";
     static final String OWED_BUTTON = "📋 Who owes me";
     static final int MAX_CHOICES = 8;
+    private static final int REMEMBERED = 200;
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH);
 
     private static final Pattern AMOUNT = Pattern.compile("(?i)(?:₦|ngn|n)?\\s*(\\d[\\d,]*(?:\\.\\d+)?)\\s*(k|m)?\\b");
-    private static final Set<String> FILLER = Set.of("paid", "pay", "sent", "send", "has", "have", "just", "naira",
-            "ngn", "from", "the", "for", "transfer", "transferred", "received", "me", "to", "of", "and");
 
     private final TelegramClient client;
     private final TelegramSettings settings;
-    private final InsightService insightService;
     private final JobService jobService;
     private final DayCloseService dayCloseService;
+    private final PaymentMatchService matcher;
 
-    /** "Type the amount" prompts waiting for a reply: prompt message id → job id. Lost on restart, which is harmless. */
-    private final Map<Long, Long> amountPrompts = new ConcurrentHashMap<>();
+    /** What a ForceReply prompt is waiting for. */
+    enum Kind { JOB_AMOUNT, QUOTE_AMOUNT, SEARCH, PARK_AMOUNT }
 
-    public PaymentBot(TelegramClient client, TelegramSettings settings, InsightService insightService,
-                      JobService jobService, DayCloseService dayCloseService) {
+    record Prompt(Kind kind, Long id, BigDecimal amount, String note) {
+    }
+
+    /** Prompts waiting for a reply, by prompt message id. Lost on restart -- he just taps again. */
+    private final Map<Long, Prompt> prompts = remembering();
+
+    /** What he typed that started a "who paid?" question, by the question's message id -- kept with money put aside. */
+    private final Map<Long, String> notes = remembering();
+
+    public PaymentBot(TelegramClient client, TelegramSettings settings, JobService jobService,
+                      DayCloseService dayCloseService, PaymentMatchService matcher) {
         this.client = client;
         this.settings = settings;
-        this.insightService = insightService;
         this.jobService = jobService;
         this.dayCloseService = dayCloseService;
+        this.matcher = matcher;
     }
 
     // ================================================================ updates
@@ -86,6 +110,7 @@ public class PaymentBot {
 
     private void handleMessage(JsonNode message) {
         long chatId = message.path("chat").path("id").asLong();
+        long messageId = message.path("message_id").asLong();
         String text = message.path("text").asString("").trim();
         String command = text.startsWith("/") ? text.split("[\\s@]", 2)[0].toLowerCase(Locale.ROOT) : null;
 
@@ -101,16 +126,9 @@ public class PaymentBot {
         }
 
         JsonNode replyTo = message.path("reply_to_message");
-        if (!replyTo.isMissingNode() && amountPrompts.containsKey(replyTo.path("message_id").asLong())) {
-            Long jobId = amountPrompts.get(replyTo.path("message_id").asLong());
-            BigDecimal amount = parseAmount(text);
-            if (amount == null) {
-                send(chatId, "I couldn't read an amount there. Reply with just the number, e.g. 25000.", null);
-                return;
-            }
-            amountPrompts.remove(replyTo.path("message_id").asLong());
-            Job job = jobService.get(jobId);
-            recordAndConfirm(chatId, null, job, amount, paid(job));
+        Prompt prompt = replyTo.isMissingNode() ? null : prompts.get(replyTo.path("message_id").asLong());
+        if (prompt != null) {
+            answerPrompt(chatId, messageId, replyTo.path("message_id").asLong(), prompt, text);
             return;
         }
 
@@ -118,13 +136,40 @@ public class PaymentBot {
             send(chatId, "I'll keep track of money coming in. Tap 💰 when someone pays, or just type the amount "
                     + "(e.g. \"20k\" or \"Bode paid 20000\").", menuKeyboard());
         } else if ("/paid".equals(command) || PAYMENT_BUTTON.equals(text)) {
-            askWhoPaid(chatId, null, null);
+            askWhoPaid(chatId, null, null, null);
         } else if ("/owed".equals(command) || OWED_BUTTON.equals(text)) {
             sendWhoOwes(chatId);
         } else if (command == null) {
             BigDecimal amount = amountInChat(text);
             if (amount != null) {
-                askWhoPaid(chatId, null, amount, nameHint(text));
+                Long questionId = askWhoPaid(chatId, null, amount, nameHint(text));
+                if (questionId != null) {
+                    notes.put(questionId, text);
+                }
+            }
+        }
+    }
+
+    private void answerPrompt(long chatId, long messageId, long promptId, Prompt prompt, String text) {
+        if (prompt.kind() == Kind.SEARCH) {
+            prompts.remove(promptId);
+            sendSearchResults(chatId, text, prompt.amount(), prompt.note());
+            return;
+        }
+        BigDecimal amount = parseAmount(text);
+        if (amount == null) {
+            send(chatId, "I couldn't read an amount there. Reply with just the number, e.g. 25000.", null);
+            return;
+        }
+        prompts.remove(promptId);
+        switch (prompt.kind()) {
+            case JOB_AMOUNT -> {
+                Job job = jobService.get(prompt.id());
+                recordAndConfirm(chatId, null, job, amount, paid(job), null);
+            }
+            case QUOTE_AMOUNT -> recordQuoteDeposit(chatId, null, false, prompt.id(), amount);
+            case PARK_AMOUNT -> park(chatId, null, amount, prompt.note(), messageId);
+            default -> {
             }
         }
     }
@@ -140,6 +185,10 @@ public class PaymentBot {
         }
         String[] parts = data.split(":");
         switch (parts[0]) {
+            case "w", "who" -> {
+                answer(callbackId, null);
+                askWhoPaid(chatId, messageId, amountAt(parts, 1), null);
+            }
             case "j" -> {
                 // picked who paid → how much?
                 Job job = jobService.get(Long.valueOf(parts[1]));
@@ -156,17 +205,13 @@ public class PaymentBot {
                     return;
                 }
                 answer(callbackId, null);
-                recordAndConfirm(chatId, messageId, job, amount, paidBefore);
+                recordAndConfirm(chatId, messageId, job, amount, paidBefore, null);
             }
             case "ty" -> {
                 Job job = jobService.get(Long.valueOf(parts[1]));
                 answer(callbackId, null);
-                Map<String, Object> forceReply = Map.of("force_reply", true, "input_field_placeholder", "e.g. 25000");
-                Long promptId = send(chatId, "How much did " + label(job) + " pay? Reply to this message with the amount.",
-                        forceReply);
-                if (promptId != null) {
-                    amountPrompts.put(promptId, job.getId());
-                }
+                prompt(chatId, "How much did " + label(job) + " pay? Reply to this message with the amount.",
+                        "e.g. 25000", new Prompt(Kind.JOB_AMOUNT, job.getId(), null, null));
             }
             case "un" -> {
                 // un:<jobId>:<paidBefore>:<paidAfter>
@@ -179,18 +224,97 @@ public class PaymentBot {
                 }
                 jobService.recordPayment(job.getId(), paidBefore);
                 answer(callbackId, "Undone");
-                edit(chatId, messageId, "↩️ Undone — " + label(job) + " owes " + naira(balance(jobService.get(job.getId()))) + ".", null);
+                edit(chatId, messageId, "↩️ Undone — " + label(job) + " owes "
+                        + naira(balance(jobService.get(job.getId()))) + ".", null);
             }
-            case "who" -> {
+            case "o", "other" -> {
                 answer(callbackId, null);
-                askWhoPaid(chatId, messageId, null);
+                showSomeoneElse(chatId, messageId, amountAt(parts, 1));
             }
-            case "other" -> {
+            case "s" -> {
                 answer(callbackId, null);
-                String link = settings.link("/history");
-                edit(chatId, messageId, "Not on the list? For now, record it in the app"
-                        + (link == null ? " (History → find the job → Edit)." : ":"),
-                        link == null ? null : urlButton("Open History", link));
+                prompt(chatId, "Who was it? Reply with a name, plate number or phone number.", "e.g. Bode or ABC123",
+                        new Prompt(Kind.SEARCH, null, amountAt(parts, 1), notes.get(messageId)));
+            }
+            case "qs" -> {
+                answer(callbackId, null);
+                showQuotesWaiting(chatId, messageId, amountAt(parts, 1));
+            }
+            case "q" -> {
+                answer(callbackId, null);
+                askHowMuchForQuote(chatId, messageId, matcher.quote(Long.valueOf(parts[1])));
+            }
+            case "qa" -> {
+                answer(callbackId, null);
+                recordQuoteDeposit(chatId, messageId, true, Long.valueOf(parts[1]), new BigDecimal(parts[2]));
+            }
+            case "qt" -> {
+                Quote quote = matcher.quote(Long.valueOf(parts[1]));
+                answer(callbackId, null);
+                prompt(chatId, "How much did " + matcher.label(quote) + " pay? Reply to this message with the amount.",
+                        "e.g. 25000", new Prompt(Kind.QUOTE_AMOUNT, quote.getId(), null, null));
+            }
+            case "pk" -> {
+                answer(callbackId, null);
+                BigDecimal amount = amountAt(parts, 1);
+                if (amount == null) {
+                    prompt(chatId, "How much came in? Reply with the amount and I'll put it aside.", "e.g. 25000",
+                            new Prompt(Kind.PARK_AMOUNT, null, null, notes.get(messageId)));
+                } else {
+                    park(chatId, messageId, amount, notes.get(messageId), messageId);
+                }
+            }
+            case "nc" -> {
+                answer(callbackId, null);
+                edit(chatId, messageId, "OK — not a customer payment, so nothing recorded.", null);
+            }
+            case "um" -> {
+                answer(callbackId, null);
+                showNextPutAside(chatId, messageId);
+            }
+            case "mu" -> {
+                // mu:<unmatchedId>:<jobId>
+                Long unmatchedId = Long.valueOf(parts[1]);
+                Optional<UnmatchedPayment> payment = matcher.findUnmatched(unmatchedId);
+                if (payment.isEmpty() || !matcher.match(unmatchedId, Long.valueOf(parts[2]), today())) {
+                    answer(callbackId, "Already sorted — nothing changed.");
+                    return;
+                }
+                answer(callbackId, null);
+                Job job = jobService.get(Long.valueOf(parts[2]));
+                afterSortingPutAside(chatId, messageId, "✅ " + naira(payment.get().getAmount()) + " from "
+                        + label(job) + " recorded (came in " + payment.get().getReceivedOn().format(DAY) + "). "
+                        + owesNow(job));
+            }
+            case "uq" -> {
+                answer(callbackId, null);
+                showQuotesForPutAside(chatId, messageId, Long.valueOf(parts[1]));
+            }
+            case "mq" -> {
+                // mq:<unmatchedId>:<quoteId>
+                Long unmatchedId = Long.valueOf(parts[1]);
+                Optional<UnmatchedPayment> payment = matcher.findUnmatched(unmatchedId);
+                if (payment.isEmpty() || !matcher.matchToQuote(unmatchedId, Long.valueOf(parts[2]), today())) {
+                    answer(callbackId, "Already sorted — nothing changed.");
+                    return;
+                }
+                answer(callbackId, null);
+                Job job = matcher.jobFor(matcher.quote(Long.valueOf(parts[2]))).orElseThrow();
+                afterSortingPutAside(chatId, messageId, "✅ " + naira(payment.get().getAmount()) + " from "
+                        + label(job) + " recorded as a deposit. They're now an open job at the quoted "
+                        + naira(job.getCachedCharge()) + ". " + owesNow(job));
+            }
+            case "nu" -> {
+                if (!matcher.dismiss(Long.valueOf(parts[1]), today())) {
+                    answer(callbackId, "Already sorted — nothing changed.");
+                    return;
+                }
+                answer(callbackId, null);
+                afterSortingPutAside(chatId, messageId, "OK — not a customer payment, so it's off the list.");
+            }
+            case "ux" -> {
+                answer(callbackId, null);
+                edit(chatId, messageId, "OK — I'll ask again when you close off the day.", null);
             }
             case "x" -> {
                 answer(callbackId, null);
@@ -200,37 +324,49 @@ public class PaymentBot {
         }
     }
 
-    // ================================================================ conversation
+    // ================================================================ who paid
 
-    private void askWhoPaid(long chatId, Long editMessageId, BigDecimal amount) {
-        askWhoPaid(chatId, editMessageId, amount, null);
-    }
-
-    private void askWhoPaid(long chatId, Long editMessageId, BigDecimal amount, String nameHint) {
-        List<Job> candidates = candidates(amount, nameHint);
-        if (candidates.isEmpty()) {
-            String text = "Nobody owes you anything right now. 🎉";
-            if (editMessageId != null) {
-                edit(chatId, editMessageId, text, null);
-            } else {
-                send(chatId, text, null);
-            }
-            return;
-        }
+    /** Sends (or edits into) the "who paid?" list. Returns the id of a newly sent message. */
+    private Long askWhoPaid(long chatId, Long editMessageId, BigDecimal amount, String nameHint) {
+        List<Job> candidates = matcher.candidates(amount, nameHint);
         List<List<Map<String, Object>>> rows = new ArrayList<>();
         for (Job job : candidates.subList(0, Math.min(MAX_CHOICES, candidates.size()))) {
-            String data = amount == null
-                    ? "j:" + job.getId()
-                    : "pa:" + job.getId() + ":" + plain(amount) + ":" + plain(paid(job));
-            rows.add(List.of(button(label(job) + " · owes " + naira(balance(job)), data)));
+            rows.add(List.of(button(label(job) + " · owes " + naira(balance(job)), payData(job, amount))));
         }
-        rows.add(List.of(button("Someone else…", "other"), button("Cancel", "x")));
-        Map<String, Object> markup = Map.of("inline_keyboard", rows);
-        String text = amount == null ? "Who paid?" : "Who sent " + naira(amount) + "?";
-        if (editMessageId != null) {
-            edit(chatId, editMessageId, text, markup);
-        } else {
-            send(chatId, text, markup);
+        rows.add(List.of(button("Someone else…", "o" + amt(amount)), button("Cancel", "x")));
+        String who = amount == null ? "Who paid?" : "Who sent " + naira(amount) + "?";
+        String text = candidates.isEmpty() ? "Nobody owes you anything right now. " + who : who;
+        return sendOrEdit(chatId, editMessageId, text, Map.of("inline_keyboard", rows));
+    }
+
+    private void showSomeoneElse(long chatId, long messageId, BigDecimal amount) {
+        String a = amt(amount);
+        List<List<Map<String, Object>>> rows = List.of(
+                List.of(button("🔍 Search by name, plate or phone", "s" + a)),
+                List.of(button("📝 A quote that went ahead", "qs" + a)),
+                List.of(button("⏸ Don't know — sort it out later", "pk" + a)),
+                List.of(button("✖ Not a customer payment", "nc")),
+                List.of(button("« Back", "w" + a)));
+        edit(chatId, messageId, amount == null ? "Not on the list?" : "Not on the list? (" + naira(amount) + ")",
+                Map.of("inline_keyboard", rows));
+    }
+
+    private void sendSearchResults(long chatId, String query, BigDecimal amount, String note) {
+        List<Job> found = matcher.search(query);
+        String a = amt(amount);
+        List<List<Map<String, Object>>> rows = new ArrayList<>();
+        for (Job job : found.subList(0, Math.min(MAX_CHOICES, found.size()))) {
+            rows.add(List.of(button(label(job) + " · owes " + naira(balance(job)), payData(job, amount))));
+        }
+        rows.add(List.of(button("🔍 Search again", "s" + a), button("📝 A quote", "qs" + a)));
+        rows.add(List.of(button("⏸ Sort it out later", "pk" + a), button("Cancel", "x")));
+        String text = found.isEmpty()
+                ? "Nobody who owes matches \"" + query + "\". Try another name, pick a quote, or put it aside "
+                        + "and sort it out later."
+                : found.size() == 1 ? "Is it this one?" : "Which one?";
+        Long sent = send(chatId, text, Map.of("inline_keyboard", rows));
+        if (sent != null && note != null) {
+            notes.put(sent, note);
         }
     }
 
@@ -246,12 +382,13 @@ public class PaymentBot {
         }
         rows.add(quick);
         rows.add(List.of(button("✏️ Type amount", "ty:" + job.getId())));
-        rows.add(List.of(button("« Back", "who")));
+        rows.add(List.of(button("« Back", "w")));
         edit(chatId, messageId, label(job) + " owes " + naira(balance) + ". How much did they pay?",
                 Map.of("inline_keyboard", rows));
     }
 
-    private void recordAndConfirm(long chatId, Long messageId, Job job, BigDecimal amount, BigDecimal paidBefore) {
+    private void recordAndConfirm(long chatId, Long messageId, Job job, BigDecimal amount, BigDecimal paidBefore,
+                                  String extra) {
         if (amount.signum() <= 0) {
             send(chatId, "That amount needs to be more than zero.", null);
             return;
@@ -259,42 +396,149 @@ public class PaymentBot {
         BigDecimal paidAfter = paidBefore.add(amount);
         jobService.recordPayment(job.getId(), paidAfter);
         Job updated = jobService.get(job.getId());
-        BigDecimal left = balance(updated);
-        String text = "✅ " + naira(amount) + " from " + label(updated) + " recorded. "
-                + (left.signum() > 0 ? "Still owes " + naira(left) + "."
-                : left.signum() == 0 ? "Paid in full. 🎉" : "That's " + naira(left.negate()) + " more than they owed.");
+        String text = "✅ " + naira(amount) + " from " + label(updated) + " recorded. " + owesNow(updated)
+                + (extra == null ? "" : "\n" + extra);
         Map<String, Object> undo = Map.of("inline_keyboard", List.of(List.of(
                 button("↩️ Undo", "un:" + job.getId() + ":" + plain(paidBefore) + ":" + plain(paidAfter)))));
-        if (messageId != null) {
-            edit(chatId, messageId, text, undo);
-        } else {
-            send(chatId, text, undo);
-        }
+        sendOrEdit(chatId, messageId, text, undo);
     }
 
-    private void sendWhoOwes(long chatId) {
-        List<Job> debtors = candidates(null, null);
-        if (debtors.isEmpty()) {
-            send(chatId, "Nobody owes you anything right now. 🎉", null);
+    // ================================================================ quotes that went ahead
+
+    private void showQuotesWaiting(long chatId, long messageId, BigDecimal amount) {
+        List<Quote> quotes = matcher.quotesWaiting(today());
+        List<List<Map<String, Object>>> rows = new ArrayList<>();
+        for (Quote quote : quotes.subList(0, Math.min(MAX_CHOICES, quotes.size()))) {
+            String data = amount == null ? "q:" + quote.getId() : "qa:" + quote.getId() + ":" + plain(amount);
+            rows.add(List.of(button(matcher.label(quote) + " · quoted " + naira(matcher.quotedTotal(quote)), data)));
+        }
+        rows.add(List.of(button("« Back", "o" + amt(amount))));
+        edit(chatId, messageId, quotes.isEmpty() ? noQuotesText()
+                        : "Which quote went ahead? It becomes a job at the quoted price.",
+                Map.of("inline_keyboard", rows));
+    }
+
+    private void askHowMuchForQuote(long chatId, long messageId, Quote quote) {
+        Optional<Job> job = matcher.jobFor(quote);
+        if (job.isPresent()) {
+            askHowMuch(chatId, messageId, job.get());
             return;
         }
-        send(chatId, whoOwesText(debtors), Map.of("inline_keyboard",
-                List.of(List.of(button(PAYMENT_BUTTON, "who")))));
+        BigDecimal total = matcher.quotedTotal(quote);
+        List<Map<String, Object>> quick = new ArrayList<>();
+        quick.add(button("All " + naira(total), "qa:" + quote.getId() + ":" + plain(total)));
+        BigDecimal half = total.divide(BigDecimal.valueOf(2), 0, RoundingMode.HALF_UP);
+        if (half.signum() > 0 && half.compareTo(total) < 0) {
+            quick.add(button("Half " + naira(half), "qa:" + quote.getId() + ":" + plain(half)));
+        }
+        edit(chatId, messageId, matcher.label(quote) + " was quoted " + naira(total) + ". How much did they pay?",
+                Map.of("inline_keyboard", List.of(quick,
+                        List.of(button("✏️ Type amount", "qt:" + quote.getId())),
+                        List.of(button("« Back", "qs")))));
+    }
+
+    /**
+     * A deposit on a quote: it goes ahead as a job at the quoted price, then
+     * the payment is recorded on it. From a button, a quote that already has
+     * money on it is left alone -- that's a double tap, not a second deposit.
+     */
+    private void recordQuoteDeposit(long chatId, Long messageId, boolean fromButton, Long quoteId, BigDecimal amount) {
+        Quote quote = matcher.quote(quoteId);
+        Optional<Job> existing = matcher.jobFor(quote);
+        if (fromButton && existing.isPresent() && paid(existing.get()).signum() != 0) {
+            edit(chatId, messageId, "That quote already has a payment on it — nothing changed. "
+                    + "If this is another payment, tap 💰 and pick " + label(existing.get()) + ".", null);
+            return;
+        }
+        Job job = existing.orElseGet(() -> matcher.acceptQuote(quoteId));
+        String extra = existing.isPresent() ? null
+                : "They're now an open job at the quoted " + naira(job.getCachedCharge())
+                        + " — change it in the app if you agreed a different price.";
+        recordAndConfirm(chatId, messageId, job, amount, paid(job), extra);
+    }
+
+    // ================================================================ put aside
+
+    private void park(long chatId, Long messageId, BigDecimal amount, String note, Long sourceMessageId) {
+        Optional<UnmatchedPayment> parked = matcher.park(amount, today(), note, sourceMessageId);
+        if (parked.isEmpty()) {
+            sendOrEdit(chatId, messageId, "Already put aside — nothing changed.", null);
+            return;
+        }
+        sendOrEdit(chatId, messageId, "⏸ " + naira(amount) + " put aside. It isn't counted as paid by anyone yet — "
+                        + "I'll ask who it was from when you close off the day.",
+                Map.of("inline_keyboard", List.of(List.of(button("Sort it now", "um")))));
+    }
+
+    /** The oldest money still put aside, with who it might be from. */
+    private void showNextPutAside(long chatId, Long messageId) {
+        List<UnmatchedPayment> open = matcher.openUnmatched();
+        if (open.isEmpty()) {
+            sendOrEdit(chatId, messageId, "Nothing left to sort out. ✅", null);
+            return;
+        }
+        UnmatchedPayment payment = open.get(0);
+        List<Job> candidates = matcher.candidates(payment.getAmount(), PaymentMatchService.nameHint(payment.getNote()));
+        List<List<Map<String, Object>>> rows = new ArrayList<>();
+        for (Job job : candidates.subList(0, Math.min(6, candidates.size()))) {
+            rows.add(List.of(button(label(job) + " · owes " + naira(balance(job)),
+                    "mu:" + payment.getId() + ":" + job.getId())));
+        }
+        rows.add(List.of(button("📝 A quote that went ahead", "uq:" + payment.getId())));
+        rows.add(List.of(button("✖ Not a customer payment", "nu:" + payment.getId()), button("Later", "ux")));
+        String link = settings.link("/payments/unmatched");
+        if (link != null) {
+            rows.add(List.of(Map.of("text", "🔍 Search in the app", "url", link)));
+        }
+        String text = naira(payment.getAmount()) + " came in on " + payment.getReceivedOn().format(DAY)
+                + (payment.getNote() == null ? "" : " (\"" + payment.getNote() + "\")") + ". Who was it from?"
+                + (open.size() > 1 ? "\n" + (open.size() - 1) + " more after this." : "");
+        sendOrEdit(chatId, messageId, text, Map.of("inline_keyboard", rows));
+    }
+
+    private void showQuotesForPutAside(long chatId, long messageId, Long unmatchedId) {
+        List<Quote> quotes = matcher.quotesWaiting(today());
+        List<List<Map<String, Object>>> rows = new ArrayList<>();
+        for (Quote quote : quotes.subList(0, Math.min(MAX_CHOICES, quotes.size()))) {
+            rows.add(List.of(button(matcher.label(quote) + " · quoted " + naira(matcher.quotedTotal(quote)),
+                    "mq:" + unmatchedId + ":" + quote.getId())));
+        }
+        rows.add(List.of(button("« Back", "um")));
+        edit(chatId, messageId, quotes.isEmpty() ? noQuotesText()
+                : "Which quote went ahead? It becomes a job at the quoted price.", Map.of("inline_keyboard", rows));
+    }
+
+    private void afterSortingPutAside(long chatId, long messageId, String text) {
+        int left = matcher.openUnmatched().size();
+        edit(chatId, messageId, text + (left == 0 ? "" : "\n" + left + " more to sort out."),
+                left == 0 ? null : Map.of("inline_keyboard", List.of(List.of(button("Next", "um")))));
+    }
+
+    private static String noQuotesText() {
+        return "No quotes waiting for an answer from the last 30 days.";
+    }
+
+    // ================================================================ lists
+
+    private void sendWhoOwes(long chatId) {
+        List<Job> debtors = matcher.candidates(null, null);
+        String owes = debtors.isEmpty() ? "Nobody owes you anything right now. 🎉" : whoOwesText(debtors);
+        send(chatId, owes + putAsideLine(), Map.of("inline_keyboard", listButtons()));
     }
 
     // ================================================================ scheduled
 
-    /** Morning list of who owes. Skipped when nobody does -- no news isn't worth a ping. */
+    /** Morning list of who owes, plus money still put aside. Skipped when there's neither -- no news isn't worth a ping. */
     public void sendMorningDigest() {
         if (!settings.enabled() || settings.chatId() == null) {
             return;
         }
-        List<Job> debtors = candidates(null, null);
-        if (debtors.isEmpty()) {
+        List<Job> debtors = matcher.candidates(null, null);
+        if (debtors.isEmpty() && matcher.openUnmatched().isEmpty()) {
             return;
         }
-        send(settings.chatId(), "Good morning. " + whoOwesText(debtors), Map.of("inline_keyboard",
-                List.of(List.of(button(PAYMENT_BUTTON, "who")))));
+        String owes = debtors.isEmpty() ? "Nobody owes you anything." : whoOwesText(debtors);
+        send(settings.chatId(), "Good morning. " + owes + putAsideLine(), Map.of("inline_keyboard", listButtons()));
     }
 
     /** 4pm nudge to close off the day -- only when the app's own banner would show. */
@@ -307,37 +551,25 @@ public class PaymentBot {
                 link == null ? null : urlButton("Close off today", link));
     }
 
-    // ================================================================ who's likely to have paid
-
-    /**
-     * Everyone who owes, ranked by how likely they are to be this payment:
-     * a name typed in the message, then owing exactly this amount, then
-     * owing at least this amount, then everyone else -- most recent job
-     * first within each group.
-     */
-    List<Job> candidates(BigDecimal amount, String nameHint) {
-        List<String> hintWords = nameHint == null ? List.of()
-                : List.of(nameHint.toLowerCase(Locale.ROOT).split("\\s+")).stream()
-                        .filter(w -> w.length() >= 2 && !FILLER.contains(w)).toList();
-        Map<Job, Integer> rank = new LinkedHashMap<>();
-        for (Job job : insightService.debtorList()) {
-            int r = 3;
-            String label = label(job).toLowerCase(Locale.ROOT);
-            if (!hintWords.isEmpty() && hintWords.stream().anyMatch(label::contains)) {
-                r = 0;
-            } else if (amount != null && balance(job).compareTo(amount) == 0) {
-                r = 1;
-            } else if (amount != null && balance(job).compareTo(amount) > 0) {
-                r = 2;
-            }
-            rank.put(job, r);
+    private String putAsideLine() {
+        List<UnmatchedPayment> open = matcher.openUnmatched();
+        if (open.isEmpty()) {
+            return "";
         }
-        return rank.keySet().stream()
-                .sorted(Comparator.<Job>comparingInt(rank::get)
-                        .thenComparing(Job::getDate, Comparator.nullsLast(Comparator.reverseOrder()))
-                        .thenComparing(Job::getId, Comparator.reverseOrder()))
-                .toList();
+        return "\n\n⏸ " + naira(matcher.openUnmatchedTotal()) + " put aside still needs matching ("
+                + open.size() + (open.size() == 1 ? " payment)." : " payments).");
     }
+
+    private List<List<Map<String, Object>>> listButtons() {
+        List<List<Map<String, Object>>> rows = new ArrayList<>();
+        rows.add(List.of(button(PAYMENT_BUTTON, "w")));
+        if (!matcher.openUnmatched().isEmpty()) {
+            rows.add(List.of(button("⏸ Sort out money put aside", "um")));
+        }
+        return rows;
+    }
+
+    // ================================================================ reading amounts
 
     static BigDecimal parseAmount(String text) {
         if (!StringUtils.hasText(text)) {
@@ -394,9 +626,7 @@ public class PaymentBot {
     }
 
     static String nameHint(String text) {
-        String withoutAmount = AMOUNT.matcher(text).replaceAll(" ");
-        String hint = withoutAmount.replaceAll("[^\\p{L}\\s]", " ").trim();
-        return hint.isEmpty() ? null : hint;
+        return PaymentMatchService.nameHint(text);
     }
 
     // ================================================================ helpers
@@ -413,11 +643,29 @@ public class PaymentBot {
     }
 
     String label(Job job) {
-        String customer = jobService.customerFor(job)
-                .map(c -> StringUtils.hasText(c.getName()) ? c.getName() : c.getPhone()).orElse(null);
-        String vehicle = jobService.vehicleLabelFor(job);
-        String joined = String.join(" — ", java.util.stream.Stream.of(customer, vehicle).filter(StringUtils::hasText).toList());
-        return StringUtils.hasText(joined) ? joined : "Walk-in #" + job.getId();
+        return matcher.label(job);
+    }
+
+    private static String owesNow(Job job) {
+        BigDecimal left = balance(job);
+        return left.signum() > 0 ? "Still owes " + naira(left) + "."
+                : left.signum() == 0 ? "Paid in full. 🎉" : "That's " + naira(left.negate()) + " more than they owed.";
+    }
+
+    private static String payData(Job job, BigDecimal amount) {
+        return amount == null ? "j:" + job.getId() : "pa:" + job.getId() + ":" + plain(amount) + ":" + plain(paid(job));
+    }
+
+    private static String amt(BigDecimal amount) {
+        return amount == null ? "" : ":" + plain(amount);
+    }
+
+    private static BigDecimal amountAt(String[] parts, int i) {
+        return parts.length > i && !parts[i].isEmpty() ? new BigDecimal(parts[i]) : null;
+    }
+
+    private static LocalDate today() {
+        return LocalDate.now();
     }
 
     private static BigDecimal balance(Job job) {
@@ -447,6 +695,30 @@ public class PaymentBot {
     private static Map<String, Object> menuKeyboard() {
         return Map.of("keyboard", List.of(List.of(Map.of("text", PAYMENT_BUTTON)), List.of(Map.of("text", OWED_BUTTON))),
                 "resize_keyboard", true, "is_persistent", true);
+    }
+
+    private static <V> Map<Long, V> remembering() {
+        return Collections.synchronizedMap(new LinkedHashMap<>() {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Long, V> eldest) {
+                return size() > REMEMBERED;
+            }
+        });
+    }
+
+    private void prompt(long chatId, String text, String placeholder, Prompt prompt) {
+        Long promptId = send(chatId, text, Map.of("force_reply", true, "input_field_placeholder", placeholder));
+        if (promptId != null) {
+            prompts.put(promptId, prompt);
+        }
+    }
+
+    private Long sendOrEdit(long chatId, Long messageId, String text, Map<String, Object> markup) {
+        if (messageId != null) {
+            edit(chatId, messageId, text, markup);
+            return null;
+        }
+        return send(chatId, text, markup);
     }
 
     private Long send(long chatId, String text, Map<String, Object> markup) {

@@ -5,12 +5,21 @@ import com.java.yincools.domain.DayCloseService;
 import com.java.yincools.domain.InsightService;
 import com.java.yincools.domain.JobService;
 import com.java.yincools.domain.LedgerService;
+import com.java.yincools.domain.PaymentMatchService;
+import com.java.yincools.domain.QuotePartLine;
+import com.java.yincools.domain.QuoteService;
 import com.java.yincools.domain.VehicleService;
+import com.java.yincools.domain.model.EntryType;
 import com.java.yincools.domain.model.Job;
+import com.java.yincools.domain.model.Quote;
+import com.java.yincools.domain.model.UnmatchedPayment;
 import com.java.yincools.domain.model.WorkType;
 import com.java.yincools.persistence.CustomerRepository;
 import com.java.yincools.persistence.JobRepository;
 import com.java.yincools.persistence.LedgerRepository;
+import com.java.yincools.persistence.QuoteItemRepository;
+import com.java.yincools.persistence.QuoteRepository;
+import com.java.yincools.persistence.UnmatchedPaymentRepository;
 import com.java.yincools.persistence.VehicleRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,6 +29,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -37,8 +47,13 @@ class PaymentBotTest {
     @Autowired private CustomerRepository customerRepository;
     @Autowired private VehicleRepository vehicleRepository;
     @Autowired private LedgerRepository ledgerRepository;
+    @Autowired private QuoteRepository quoteRepository;
+    @Autowired private QuoteItemRepository quoteItemRepository;
+    @Autowired private UnmatchedPaymentRepository unmatchedRepository;
 
     private JobService jobService;
+    private QuoteService quoteService;
+    private PaymentMatchService matcher;
     private FakeTelegram telegram;
     private PaymentBot bot;
     private int updateId;
@@ -84,15 +99,18 @@ class PaymentBotTest {
     @BeforeEach
     void setUp() {
         LedgerService ledgerService = new LedgerService(ledgerRepository, jobRepository);
-        jobService = new JobService(jobRepository, new CustomerService(customerRepository), ledgerService,
-                new VehicleService(vehicleRepository));
+        CustomerService customerService = new CustomerService(customerRepository);
+        VehicleService vehicleService = new VehicleService(vehicleRepository);
+        jobService = new JobService(jobRepository, customerService, ledgerService, vehicleService);
+        quoteService = new QuoteService(quoteRepository, quoteItemRepository, customerService, vehicleService, jobService);
+        matcher = new PaymentMatchService(new InsightService(ledgerRepository, jobRepository), jobService, quoteService,
+                quoteRepository, customerService, vehicleService, unmatchedRepository);
         telegram = new FakeTelegram();
         bot = newBot(new TelegramSettings("token", String.valueOf(CHAT), ""));
     }
 
     private PaymentBot newBot(TelegramSettings settings) {
-        return new PaymentBot(telegram, settings, new InsightService(ledgerRepository, jobRepository), jobService,
-                mock(DayCloseService.class));
+        return new PaymentBot(telegram, settings, jobService, mock(DayCloseService.class), matcher);
     }
 
     private Job owing(String name, String car, long charge, long paid) {
@@ -112,8 +130,14 @@ class PaymentBotTest {
     }
 
     private void tap(String data) {
+        tapOn(42, data);
+    }
+
+    /** A tap on a button of a particular message (the bot remembers things by message id). */
+    private void tapOn(long messageId, String data) {
         bot.handle(JSON.readTree("{\"update_id\":" + (++updateId) + ",\"callback_query\":{\"id\":\"cb" + updateId
-                + "\",\"data\":\"" + data + "\",\"message\":{\"message_id\":42,\"chat\":{\"id\":" + CHAT + "}}}}"));
+                + "\",\"data\":\"" + data + "\",\"message\":{\"message_id\":" + messageId
+                + ",\"chat\":{\"id\":" + CHAT + "}}}}"));
     }
 
     private BigDecimal balance(Job job) {
@@ -244,5 +268,159 @@ class PaymentBotTest {
         assertThat(PaymentBot.amountInChat("paid 20000 and 15000")).as("ambiguous").isNull();
         assertThat(PaymentBot.amountInChat("bring 2kg of gas")).isNull();
         assertThat(PaymentBot.amountInChat("paid 50")).as("too small to be a payment").isNull();
+    }
+
+    // ------------------------------------------------------------ someone else
+
+    private long lastSentId() {
+        return telegram.nextMessageId - 1;
+    }
+
+    private Quote quote(String name, String car, long amount) {
+        return quoteService.createQuote(name, "080" + Math.abs(name.hashCode()), null, car, null, null,
+                WorkType.COMPRESSOR, List.of(new QuotePartLine("Compressor", BigDecimal.valueOf(amount))));
+    }
+
+    @Test
+    void searchFindsSomeoneWhoIsNotInTheFirstEight() {
+        Job tunde = owing("Tunde", "Peugeot", 30000, 0);
+        for (int i = 0; i < 9; i++) {
+            owing("Customer" + i, "Car" + i, 50000 + i, 0);
+        }
+        message(CHAT, PaymentBot.PAYMENT_BUTTON);
+        long question = lastSentId();
+        assertThat(telegram.buttons("sendMessage")).noneMatch(b -> b.get("text").toString().startsWith("Tunde"));
+
+        tapOn(question, "o");
+        tapOn(question, telegram.callbackFor("editMessageText", "🔍"));
+        reply(lastSentId(), "tunde");
+
+        assertThat((String) telegram.last("sendMessage").get("text")).isEqualTo("Is it this one?");
+        tapOn(lastSentId(), telegram.callbackFor("sendMessage", "Tunde"));
+        tapOn(lastSentId(), telegram.callbackFor("editMessageText", "All"));
+        assertThat(balance(tunde)).isEqualByComparingTo("0");
+    }
+
+    @Test
+    void searchMatchesPhoneNumbersAndSaysSoWhenNobodyMatches() {
+        Job bode = jobService.createJob("Bode", "08031234567", null, "Camry", null, null,
+                WorkType.COMPRESSOR, BigDecimal.valueOf(90000), BigDecimal.ZERO, null, BigDecimal.ZERO);
+        owing("Chidi", "Accord", 40000, 0);
+
+        message(CHAT, "20k");
+        tapOn(lastSentId(), "s:20000");
+        reply(lastSentId(), "0803 123 4567");
+        List<Map<String, Object>> found = telegram.buttons("sendMessage");
+        assertThat(found.get(0).get("text").toString()).startsWith("Bode");
+        assertThat(found.get(0).get("callback_data")).isEqualTo("pa:" + bode.getId() + ":20000:0");
+
+        tapOn(lastSentId(), "s:20000");
+        reply(lastSentId(), "Zainab");
+        assertThat((String) telegram.last("sendMessage").get("text")).startsWith("Nobody who owes matches \"Zainab\"");
+    }
+
+    @Test
+    void aDepositOnAWaitingQuoteTurnsItIntoAJobAtTheQuotedPrice() {
+        Quote quote = quote("Funke", "Lexus", 60000);
+        message(CHAT, "20k");
+        long question = lastSentId();
+        tapOn(question, "o:20000");
+        tapOn(question, telegram.callbackFor("editMessageText", "📝"));
+        String pick = telegram.callbackFor("editMessageText", "Funke");
+        assertThat(pick).isEqualTo("qa:" + quote.getId() + ":20000");
+
+        tapOn(question, pick);
+        Job job = jobRepository.findById(quoteRepository.findById(quote.getId()).orElseThrow().getConvertedToJobId())
+                .orElseThrow();
+        assertThat(job.getCachedCharge()).isEqualByComparingTo("60000");
+        assertThat(job.getCachedPaid()).isEqualByComparingTo("20000");
+        assertThat((String) telegram.last("editMessageText").get("text"))
+                .contains("Still owes ₦40,000").contains("open job at the quoted ₦60,000");
+
+        tapOn(question, pick); // double tap
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getCachedPaid()).isEqualByComparingTo("20000");
+    }
+
+    @Test
+    void putAsideKeepsItOutOfEveryBalanceUntilMatchedThenDatesItTheDayItCameIn() {
+        Job bode = owing("Bode", "Camry", 90000, 0);
+        message(CHAT, "20k from Mrs Adeyemi");
+        long question = lastSentId();
+        tapOn(question, "o:20000");
+        tapOn(question, "pk:20000");
+        tapOn(question, "pk:20000"); // double tap
+
+        List<UnmatchedPayment> open = matcher.openUnmatched();
+        assertThat(open).hasSize(1);
+        assertThat(open.get(0).getAmount()).isEqualByComparingTo("20000");
+        assertThat(open.get(0).getNote()).isEqualTo("20k from Mrs Adeyemi");
+        assertThat(ledgerRepository.findByType(EntryType.PAYMENT)).isEmpty();
+        assertThat(balance(bode)).isEqualByComparingTo("90000");
+
+        // it came in yesterday; he sorts it out this morning
+        open.get(0).setReceivedOn(LocalDate.now().minusDays(1));
+        unmatchedRepository.save(open.get(0));
+        bot.sendMorningDigest();
+        assertThat((String) telegram.last("sendMessage").get("text")).contains("⏸ ₦20,000 put aside still needs matching");
+        long digest = lastSentId();
+        tapOn(digest, "um");
+        assertThat((String) telegram.last("editMessageText").get("text"))
+                .startsWith("₦20,000 came in on").contains("(\"20k from Mrs Adeyemi\")");
+        String matchIt = telegram.callbackFor("editMessageText", "Bode");
+
+        tapOn(digest, matchIt);
+        assertThat(balance(bode)).isEqualByComparingTo("70000");
+        assertThat(ledgerRepository.findByType(EntryType.PAYMENT)).singleElement()
+                .satisfies(e -> assertThat(e.getDate()).isEqualTo(LocalDate.now().minusDays(1)));
+        assertThat(matcher.openUnmatched()).isEmpty();
+
+        tapOn(digest, matchIt); // double tap
+        assertThat(balance(bode)).isEqualByComparingTo("70000");
+        assertThat((String) telegram.last("answerCallbackQuery").get("text")).contains("Already sorted");
+    }
+
+    @Test
+    void putAsideWithoutAnAmountAsksForIt() {
+        owing("Bode", "Camry", 90000, 0);
+        message(CHAT, PaymentBot.PAYMENT_BUTTON);
+        long question = lastSentId();
+        tapOn(question, "o");
+        tapOn(question, "pk");
+        reply(lastSentId(), "15k");
+
+        assertThat(matcher.openUnmatched()).singleElement()
+                .satisfies(p -> assertThat(p.getAmount()).isEqualByComparingTo("15000"));
+    }
+
+    @Test
+    void putAsideMoneyCanTurnOutNotToBeACustomerPayment() {
+        Job bode = owing("Bode", "Camry", 90000, 0);
+        matcher.park(BigDecimal.valueOf(5000), LocalDate.now(), "refund from Musa", null);
+        message(CHAT, PaymentBot.OWED_BUTTON);
+        long list = lastSentId();
+        tapOn(list, "um");
+        tapOn(list, telegram.callbackFor("editMessageText", "✖"));
+
+        assertThat(matcher.openUnmatched()).isEmpty();
+        assertThat(balance(bode)).isEqualByComparingTo("90000");
+        assertThat(ledgerRepository.findByType(EntryType.PAYMENT)).isEmpty();
+    }
+
+    @Test
+    void notACustomerPaymentRecordsNothing() {
+        Job bode = owing("Bode", "Camry", 90000, 0);
+        message(CHAT, "20k");
+        tapOn(lastSentId(), "o:20000");
+        tap("nc");
+        assertThat(balance(bode)).isEqualByComparingTo("90000");
+        assertThat(matcher.openUnmatched()).isEmpty();
+    }
+
+    @Test
+    void morningDigestStillComesWhenOnlyMoneyIsPutAside() {
+        matcher.park(BigDecimal.valueOf(5000), LocalDate.now(), null, null);
+        bot.sendMorningDigest();
+        assertThat((String) telegram.last("sendMessage").get("text"))
+                .contains("Nobody owes you anything").contains("₦5,000 put aside");
     }
 }

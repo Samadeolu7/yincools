@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <title>Money to Match</title>
+    <style>
+        h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+        .intro { color: var(--color-ink-secondary); margin: 0 0 1rem; }
+        .item { padding: 0.9rem; margin-bottom: 0.75rem; }
+        .amount { font-family: var(--font-mono); font-size: 1.2rem; font-weight: 700; }
+        .when { color: var(--color-ink-secondary); font-size: 0.9rem; }
+        .note { margin-top: 0.3rem; font-style: italic; }
+        .item select { margin: 0.6rem 0 0; }
+        .item .btn { margin-top: 0.5rem; }
+        .message { border: 2px solid var(--color-ink); border-radius: var(--radius); padding: 0.7rem 0.85rem;
+            margin-bottom: 1rem; font-weight: 600; }
+        .empty { text-align: center; color: var(--color-ink-secondary); border: 2px dashed var(--color-border-subtle);
+            border-radius: var(--radius); padding: 2rem 1rem; }
+        .dismiss { background: none; border: none; color: var(--color-ink-secondary); text-decoration: underline;
+            padding: 0.4rem 0; width: auto; font-size: 0.9rem; cursor: pointer; }
+    </style>
+</head>
+<body class="has-bottom-nav">
+<h1>Money to Match</h1>
+<p class="intro">Payments you put aside on Telegram because you weren't sure who they were from. They aren't
+    counted as paid by anyone until you say who.</p>
+
+<div class="message" th:if="${message != null}" th:text="${message}"></div>
+
+<p class="empty" th:if="${#lists.isEmpty(rows)}">Nothing to match. ✅</p>
+
+<div class="item card" th:each="r : ${rows}">
+    <div class="amount" th:text="'NGN ' + ${#numbers.formatDecimal(r.payment().amount, 1, 'COMMA', 0, 'POINT')}"></div>
+    <div class="when" th:text="'Came in ' + ${#temporals.format(r.payment().receivedOn, 'EEE d MMM yyyy')}"></div>
+    <div class="note" th:if="${r.payment().note != null}" th:text="'“' + ${r.payment().note} + '”'"></div>
+    <form method="post" th:action="@{/payments/unmatched/{id}/match(id=${r.payment().id})}">
+        <select name="target" required>
+            <option value="">Who was it from?</option>
+            <optgroup label="Owes you" th:if="${!#lists.isEmpty(r.debtors())}">
+                <option th:each="o : ${r.debtors()}" th:value="${o.value()}" th:text="${o.label()}"></option>
+            </optgroup>
+            <optgroup label="A quote that went ahead (becomes a job at the quoted price)"
+                      th:if="${!#lists.isEmpty(r.quotes())}">
+                <option th:each="o : ${r.quotes()}" th:value="${o.value()}" th:text="${o.label()}"></option>
+            </optgroup>
+        </select>
+        <button type="submit" class="btn btn-primary">Record payment</button>
+    </form>
+    <form method="post" th:action="@{/payments/unmatched/{id}/dismiss(id=${r.payment().id})}">
+        <button type="submit" class="dismiss">Not a customer payment — take it off the list</button>
+    </form>
+</div>
+
+<div th:replace="~{fragments/bottom-nav :: nav('debtors')}"></div>
+</body>
+</html>

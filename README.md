@@ -523,7 +523,17 @@ to Postgres, and passes its healthcheck.
   a name in the message, then exactly that balance, then at least that
   balance. Every button carries the paid total it was offered against, so
   a double tap or a stale button can't record twice, and Undo refuses if
-  anything changed since. "Someone else…" points to the app for now.
+  anything changed since.
+  *Someone else…* (not in the 8 shown): 🔍 search people who owe by name,
+  plate or phone; 📝 a deposit on a quote nobody has answered yet (it
+  becomes an open job at the quoted price, then the payment); ⏸ put it
+  aside when he doesn't know who sent it; ✖ not a customer payment
+  (nothing recorded). Money put aside is an `UnmatchedPayment` row, not a
+  ledger entry, so it counts toward nobody's balance or the week's money in
+  until matched -- then it's a normal PAYMENT dated the day it came in
+  (`PaymentMatchService`). It's matched from Telegram ("Sort it now", the
+  morning message) or on *Money to Match* (`/payments/unmatched`, linked
+  from Who Owes Me and step 1 of the close; the close banner counts it).
 - [ ] **Phase 8 — Later insights** (once real data exists). Regas-due list
   (per-vehicle, unlocked by Phase 1's `Vehicle` entity), monthly profit
   trend, busiest job type.
