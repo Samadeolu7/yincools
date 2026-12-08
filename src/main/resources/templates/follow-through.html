@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <title>Quote Follow-Through</title>
+    <style>
+        h1 { font-size: 1.4rem; margin: 0 0 0.2rem; }
+        .range { color: var(--color-ink-secondary); margin-bottom: 0.75rem; }
+        .range-picks { margin-bottom: 1rem; }
+        .range-picks .quick-pick { text-align: center; text-decoration: none; color: var(--color-ink); font-size: 0.9rem; }
+        .range-picks .quick-pick.selected { background: var(--color-ink); color: var(--color-surface); }
+        .stat { display: flex; justify-content: space-between; align-items: baseline; padding: 0.7rem 0;
+            border-bottom: 1px solid var(--color-border-subtle); }
+        .stat .label { font-weight: 600; }
+        .stat .value { font-family: var(--font-mono); }
+        .stat.big .value { font-size: 1.3rem; font-weight: 700; }
+        .stat.owing .value { color: var(--color-primary); font-weight: 700; }
+        .filters { margin: 1.25rem 0 0.75rem; }
+        .filters a { font-size: 0.85rem; padding: 0.5rem 0.7rem; text-decoration: none; color: var(--color-ink); flex: 0 0 auto; }
+        .filters a.selected { background: var(--color-primary); color: var(--color-surface); }
+        .q { display: block; padding: 0.85rem; margin-bottom: 0.6rem; text-decoration: none; color: var(--color-ink); }
+        .q .top { display: flex; justify-content: space-between; gap: 0.5rem; font-weight: 700; }
+        .q .meta { color: var(--color-ink-secondary); font-size: 0.9rem; margin-top: 0.15rem; }
+        .q .money { font-family: var(--font-mono); font-size: 0.9rem; margin-top: 0.4rem; }
+        .q .owes { color: var(--color-primary); font-weight: 700; }
+        .badge { font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.03em;
+            padding: 0.2rem 0.45rem; border-radius: var(--radius-sm); border: 2px solid var(--color-ink); white-space: nowrap; }
+        .badge.NOT_TAKEN { border-style: dashed; color: var(--color-ink-secondary); border-color: var(--color-ink-secondary); }
+        .badge.UNPAID, .badge.PART_PAID { border-color: var(--color-primary); color: var(--color-primary); }
+        .badge.PAID { background: var(--color-ink); color: var(--color-surface); }
+        .empty { text-align: center; color: var(--color-ink-secondary); border: 2px dashed var(--color-border-subtle);
+            border-radius: var(--radius); padding: 2rem 1rem; }
+    </style>
+</head>
+<body class="has-bottom-nav">
+<h1>Who Went Ahead</h1>
+<div class="range" th:text="${#temporals.format(report.from(), 'd MMM')} + ' – ' + ${#temporals.format(report.to(), 'd MMM yyyy')}"></div>
+
+<div class="quick-picks range-picks">
+    <a th:each="r : ${ranges}" class="quick-pick"
+       th:classappend="${r.from() == report.from() and r.to() == report.to()} ? 'selected'"
+       th:href="@{/insights/quotes(from=${r.from()}, to=${r.to()})}" th:text="${r.label()}"></a>
+</div>
+
+<div class="stat big">
+    <span class="label">Went ahead</span>
+    <span class="value" th:text="${report.wentAhead()} + ' of ' + ${report.quoteCount()} + ' (' + ${report.wentAheadPercent()} + '%)'"></span>
+</div>
+<div class="stat">
+    <span class="label">Quoted in total</span>
+    <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.totalQuoted(), 1, 'COMMA', 0, 'POINT')}"></span>
+</div>
+<div class="stat">
+    <span class="label">Quoted but didn't go ahead</span>
+    <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.quotedButNotTaken(), 1, 'COMMA', 0, 'POINT')}"></span>
+</div>
+<div class="stat">
+    <span class="label">Charged (jobs from these quotes)</span>
+    <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.totalCharged(), 1, 'COMMA', 0, 'POINT')}"></span>
+</div>
+<div class="stat">
+    <span class="label">Paid so far</span>
+    <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.totalPaid(), 1, 'COMMA', 0, 'POINT')}"></span>
+</div>
+<div class="stat owing">
+    <span class="label">Still owed</span>
+    <span class="value" th:text="'NGN ' + ${#numbers.formatDecimal(report.totalOutstanding(), 1, 'COMMA', 0, 'POINT')}"></span>
+</div>
+
+<div class="chip-row filters">
+    <a class="quick-pick" th:classappend="${status == null} ? 'selected'"
+       th:href="@{/insights/quotes(from=${report.from()}, to=${report.to()})}"
+       th:text="'All (' + ${report.quoteCount()} + ')'"></a>
+    <a class="quick-pick" th:each="s : ${statuses}" th:classappend="${status == s} ? 'selected'"
+       th:href="@{/insights/quotes(from=${report.from()}, to=${report.to()}, status=${s})}"
+       th:text="${s.label()} + ' (' + ${report.count(s)} + ')'"></a>
+</div>
+
+<p class="empty" th:if="${#lists.isEmpty(rows)}">No quotes here.</p>
+
+<a class="q card" th:each="f : ${rows}"
+   th:href="${f.row().quote().convertedToJobId != null}
+            ? @{/jobs/{id}/edit(id=${f.row().quote().convertedToJobId})}
+            : @{/quotes/{id}(id=${f.row().quote().id})}">
+    <div class="top">
+        <span th:text="${f.customerLabel() != null ? f.customerLabel() : 'Walk-in'}"></span>
+        <span class="badge" th:classappend="${f.row().status().name()}" th:text="${f.row().status().label()}"></span>
+    </div>
+    <div class="meta" th:text="${#temporals.format(f.row().quote().date, 'EEE d MMM')}
+                               + (${f.vehicleLabel() != null} ? ' · ' + ${f.vehicleLabel()} : '')
+                               + ' · ' + ${f.row().quote().workType}"></div>
+    <div class="money">
+        <span th:text="'Quoted ' + ${#numbers.formatDecimal(f.row().quoted(), 1, 'COMMA', 0, 'POINT')}"></span>
+        <th:block th:if="${f.row().charged() != null}">
+            <span th:text="' · Paid ' + ${#numbers.formatDecimal(f.row().paid(), 1, 'COMMA', 0, 'POINT')}
+                           + ' of ' + ${#numbers.formatDecimal(f.row().charged(), 1, 'COMMA', 0, 'POINT')}"></span>
+            <span class="owes" th:if="${f.row().balance().signum() > 0}"
+                  th:text="' · Owes ' + ${#numbers.formatDecimal(f.row().balance(), 1, 'COMMA', 0, 'POINT')}"></span>
+        </th:block>
+    </div>
+</a>
+
+<div th:replace="~{fragments/bottom-nav :: nav('week')}"></div>
+</body>
+</html>

@@ -9,7 +9,21 @@
   Call with th:replace="~{fragments/bottom-nav :: nav('week')}" etc.,
   using the same key as the a.active check below.
 -->
-<nav th:fragment="nav(active)" class="bottom-nav">
+<!--
+  The end-of-day cost banner rides along with the nav so every main screen
+  shows it without each controller having to pass anything: it calls
+  CostCheckService directly and only renders between 4pm and 9am when
+  there are quoted parts still missing a cost (see bannerText()).
+-->
+<div th:fragment="nav(active)" class="bottom-dock">
+<th:block th:if="${active != 'costs'}" th:with="banner=${@costCheckService.bannerText()}">
+    <a th:if="${banner != null}" class="cost-banner"
+       th:href="@{/costs(date=${@costCheckService.dayBeingAsked()})}">
+        <span th:text="${banner}"></span>
+        <span class="cost-banner-go">Enter →</span>
+    </a>
+</th:block>
+<nav class="bottom-nav">
     <a th:href="@{/quotes/new}" th:classappend="${active == 'quote'} ? 'active'">Quote</a>
     <a th:href="@{/jobs/new}" th:classappend="${active == 'job'} ? 'active'">Job</a>
     <a th:href="@{/history}" th:classappend="${active == 'history'} ? 'active'">History</a>
@@ -17,5 +31,6 @@
     <a th:href="@{/insights/debtors}" th:classappend="${active == 'debtors'} ? 'active'">Owed</a>
     <a th:href="@{/expenses/new}" th:classappend="${active == 'expense'} ? 'active'">Spend</a>
 </nav>
+</div>
 </body>
 </html>

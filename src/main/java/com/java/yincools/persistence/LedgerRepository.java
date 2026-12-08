@@ -31,4 +31,14 @@ public interface LedgerRepository extends Repository<LedgerEntry, Long> {
     List<LedgerEntry> findByDateBetween(LocalDate start, LocalDate end);
 
     List<LedgerEntry> findByPartsSupplierIsNotNullAndDateBetweenOrderByDateDesc(LocalDate start, LocalDate end);
+
+    List<LedgerEntry> findBySupplierId(Long supplierId);
+
+    List<LedgerEntry> findByTypeAndSupplierIdAndQuoteId(EntryType type, Long supplierId, Long quoteId);
+
+    List<LedgerEntry> findByTypeAndSupplierIdAndDate(EntryType type, Long supplierId, LocalDate date);
+
+    List<LedgerEntry> findByTypeAndQuoteId(EntryType type, Long quoteId);
+
+    List<LedgerEntry> findBySupplierIdIsNotNull();
 }

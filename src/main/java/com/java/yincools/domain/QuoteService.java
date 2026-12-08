@@ -13,6 +13,7 @@ import org.springframework.util.StringUtils;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 
@@ -29,6 +30,7 @@ public class QuoteService {
     private final CustomerService customerService;
     private final VehicleService vehicleService;
     private final JobService jobService;
+    private final CostCheckService costCheckService;
 
     /** Same vehicle resolution as JobService.createJob -- a quote is very often for a prospect who isn't a customer yet. */
     @Transactional
@@ -59,7 +61,7 @@ public class QuoteService {
         quote.setDate(LocalDate.now());
         quote = quoteRepo.save(quote);
 
-        saveItems(quote.getId(), items);
+        saveItems(quote.getId(), items, List.of());
 
         return quote;
     }
@@ -101,12 +103,15 @@ public class QuoteService {
         quote.setWorkType(workType);
         quoteRepo.save(quote);
 
-        quoteItemRepo.deleteAll(quoteItemRepo.findByQuoteId(quoteId));
-        saveItems(quoteId, items);
+        List<QuoteItem> previousItems = quoteItemRepo.findByQuoteId(quoteId);
+        quoteItemRepo.deleteAll(previousItems);
+        saveItems(quoteId, items, previousItems);
 
         if (quote.getConvertedToJobId() != null) {
             jobService.updateCharge(quote.getConvertedToJobId(), totalFor(quoteId));
         }
+        // Lines may have been removed/renamed -- keep what's owed to suppliers and the job's parts cost in step.
+        costCheckService.syncQuote(quoteId);
 
         return quote;
     }
@@ -118,7 +123,15 @@ public class QuoteService {
         quoteRepo.save(quote);
     }
 
-    private void saveItems(Long quoteId, List<QuotePartLine> items) {
+    /**
+     * Editing a quote replaces its lines wholesale, but an actual cost/supplier
+     * Dad already answered for a part (end-of-day cost check) must survive
+     * that -- re-pricing what the customer is charged doesn't change what he
+     * paid at the market. Carried over by part name, each previous line used
+     * at most once, so two "Gas" lines keep their own two answers.
+     */
+    private void saveItems(Long quoteId, List<QuotePartLine> items, List<QuoteItem> previousItems) {
+        List<QuoteItem> unclaimed = new ArrayList<>(previousItems);
         for (QuotePartLine line : items) {
             if (!StringUtils.hasText(line.partName()) || line.amount() == null) {
                 continue;
@@ -127,6 +140,14 @@ public class QuoteService {
             item.setQuoteId(quoteId);
             item.setPartName(line.partName());
             item.setAmount(line.amount());
+            unclaimed.stream()
+                    .filter(old -> old.getPartName() != null && old.getPartName().trim().equalsIgnoreCase(line.partName().trim()))
+                    .findFirst()
+                    .ifPresent(old -> {
+                        item.setActualCost(old.getActualCost());
+                        item.setSupplierId(old.getSupplierId());
+                        unclaimed.remove(old);
+                    });
             quoteItemRepo.save(item);
         }
     }
@@ -175,12 +196,18 @@ public class QuoteService {
         quote.setConvertedToJobId(job.getId());
         quoteRepo.save(quote);
         jobService.updateMileage(job.getId(), quote.getMileage());
+        // Costs answered before conversion become the new job's parts cost.
+        costCheckService.syncQuote(quoteId);
         return job;
     }
 
     public Quote get(Long quoteId) {
         return quoteRepo.findById(quoteId)
                 .orElseThrow(() -> new IllegalArgumentException("No quote with id " + quoteId));
+    }
+
+    public Optional<Quote> find(Long quoteId) {
+        return quoteId == null ? Optional.empty() : quoteRepo.findById(quoteId);
     }
 
     public List<QuoteItem> itemsFor(Long quoteId) {

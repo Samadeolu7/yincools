@@ -162,6 +162,20 @@ public class JobService {
         ledgerService.adjust(EntryType.CHARGE, jobId, job.getVehicleId(), job.getCustomerId(), newCharge, null);
     }
 
+    /**
+     * Updates just the parts cost -- used when Dad answers the end-of-day
+     * cost check for a quote that's already a job (CostCheckService), so the
+     * job's profit reflects what the parts really cost. Charge and paid are
+     * untouched.
+     */
+    @Transactional
+    public void updatePartsCost(Long jobId, BigDecimal newPartsCost) {
+        Job job = jobRepo.findById(jobId)
+                .orElseThrow(() -> new IllegalArgumentException("No job with id " + jobId));
+        ledgerService.adjust(EntryType.PARTS_COST, jobId, job.getVehicleId(), job.getCustomerId(), newPartsCost,
+                "actual cost of quoted parts");
+    }
+
     @Transactional
     public void recordPayment(Long jobId, BigDecimal amountPaidTotal) {
         Job job = jobRepo.findById(jobId)

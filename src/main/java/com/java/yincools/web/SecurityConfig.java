@@ -46,7 +46,7 @@ public class SecurityConfig {
                         ).permitAll()
                         // Owner-only oversight report -- not linked from Dad's nav; the
                         // "shop" account gets a plain 403 if it ever hits this URL.
-                        .requestMatchers("/suppliers/**").hasRole("OWNER")
+                        .requestMatchers("/suppliers/credit", "/suppliers/credit/**").hasRole("OWNER")
                         .anyRequest().authenticated())
                 .formLogin(form -> form
                         .loginPage("/login")

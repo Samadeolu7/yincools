@@ -41,6 +41,9 @@ class QuoteServiceTest {
     @Autowired
     private LedgerRepository ledgerRepository;
 
+    @Autowired
+    private com.java.yincools.persistence.SupplierRepository supplierRepository;
+
     private QuoteService quoteService;
 
     @BeforeEach
@@ -49,7 +52,12 @@ class QuoteServiceTest {
         VehicleService vehicleService = new VehicleService(vehicleRepository);
         CustomerService customerService = new CustomerService(customerRepository);
         JobService jobService = new JobService(jobRepository, customerService, ledgerService, vehicleService);
-        quoteService = new QuoteService(quoteRepository, quoteItemRepository, customerService, vehicleService, jobService);
+        SupplierService supplierService = new SupplierService(supplierRepository, ledgerRepository, ledgerService, "");
+        CostCheckService costCheckService = new CostCheckService(quoteItemRepository, quoteRepository, ledgerRepository,
+                ledgerService, supplierService, jobService, 16, 9, java.time.ZoneId.of("Africa/Lagos"),
+                java.time.Clock.systemDefaultZone());
+        quoteService = new QuoteService(quoteRepository, quoteItemRepository, customerService, vehicleService, jobService,
+                costCheckService);
     }
 
     private List<QuotePartLine> lines(Object... nameAmountPairs) {

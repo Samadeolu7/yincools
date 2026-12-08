@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+    <link rel="stylesheet" href="/css/tokens.css">
+    <link rel="stylesheet" href="/css/components.css">
+    <title th:text="${supplier.name}">Supplier</title>
+    <style>
+        h1 { font-size: 1.4rem; margin: 0 0 0.25rem; }
+        .owed { font-family: var(--font-mono); font-size: 1.3rem; font-weight: 700; color: var(--color-primary); margin-bottom: 1rem; }
+        .saved { border: 2px solid var(--color-ink); background: var(--color-surface-muted); border-radius: var(--radius);
+            padding: 0.8rem; font-weight: 600; margin-bottom: 1rem; }
+        .row { display: flex; justify-content: space-between; gap: 0.5rem; padding: 0.6rem 0;
+            border-bottom: 1px solid var(--color-border-subtle); }
+        .row .date { color: var(--color-ink-secondary); font-size: 0.85rem; }
+        .row .what a { color: var(--color-ink); }
+        .row .amt { font-family: var(--font-mono); white-space: nowrap; }
+        .row.payment .amt { color: var(--color-ink-secondary); }
+        .contact { display: flex; gap: 0.5rem; margin-bottom: 1rem; }
+        .contact a { flex: 1; text-align: center; text-decoration: none; color: var(--color-ink); }
+        details { margin-top: 1.5rem; }
+        section { margin-bottom: 1.5rem; }
+        h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+    </style>
+</head>
+<body class="has-bottom-nav">
+<a th:href="@{/suppliers}" class="hint">← Who I owe</a>
+<h1 th:text="${supplier.name}"></h1>
+<div class="owed" th:text="${owed.signum() >= 0} ? 'You owe NGN ' + ${#numbers.formatDecimal(owed, 1, 'COMMA', 0, 'POINT')}
+                          : 'They owe you NGN ' + ${#numbers.formatDecimal(owed.negate(), 1, 'COMMA', 0, 'POINT')}"></div>
+
+<div class="saved" th:if="${param.saved != null}">Saved.</div>
+
+<div class="contact" th:if="${supplier.phone != null}">
+    <a class="quick-pick" th:href="'tel:' + ${supplier.phone}">Call</a>
+</div>
+
+<section class="card">
+    <h2>Record a payment</h2>
+    <form method="post" th:action="@{/suppliers/{id}/payments(id=${supplier.id})}">
+        <label for="date">Day you paid</label>
+        <input type="date" id="date" name="date" th:value="${payDate}"
+               onchange="location.href='?payDate=' + this.value">
+        <label for="amount">Total paid them that day</label>
+        <input type="text" inputmode="numeric" id="amount" name="amount" required
+               th:value="${paidOnPayDate.signum() != 0} ? ${#numbers.formatDecimal(paidOnPayDate, 1, 'NONE', 0, 'POINT')} : ''">
+        <div class="hint" th:if="${paidOnPayDate.signum() != 0}">Already recorded for that day — change the number to correct it.</div>
+        <div class="quick-picks" th:if="${owed.signum() > 0}">
+            <button type="button" class="quick-pick"
+                    th:attr="data-amount=${#numbers.formatDecimal(owed.add(paidOnPayDate), 1, 'NONE', 0, 'POINT')}"
+                    onclick="document.getElementById('amount').value=this.dataset.amount">Pay everything owed</button>
+        </div>
+        <button type="submit" class="btn btn-primary">Save payment</button>
+    </form>
+</section>
+
+<section>
+    <h2>History</h2>
+    <p class="hint" th:if="${#lists.isEmpty(rows)}">Nothing yet.</p>
+    <div class="row" th:each="r : ${rows}" th:classappend="${r.line().payment()} ? 'payment'">
+        <div>
+            <div class="date" th:text="${#temporals.format(r.line().date(), 'EEE d MMM yyyy')}"></div>
+            <div class="what">
+                <a th:if="${r.link() != null}" th:href="@{${r.link()}}" th:text="${r.label()}"></a>
+                <span th:if="${r.link() == null}" th:text="${r.label()}"></span>
+            </div>
+        </div>
+        <span class="amt" th:text="(${r.line().payment()} ? '− ' : '+ ') + ${#numbers.formatDecimal(r.line().amount(), 1, 'COMMA', 0, 'POINT')}"></span>
+    </div>
+</section>
+
+<details>
+    <summary>Edit name / phone</summary>
+    <form method="post" th:action="@{/suppliers/{id}/details(id=${supplier.id})}">
+        <label for="name">Name</label>
+        <input type="text" id="name" name="name" th:value="${supplier.name}">
+        <label for="phone">Phone</label>
+        <input type="tel" id="phone" name="phone" th:value="${supplier.phone}">
+        <button type="submit" class="btn btn-ink-outline">Save</button>
+    </form>
+</details>
+<div th:replace="~{fragments/bottom-nav :: nav('debtors')}"></div>
+</body>
+</html>

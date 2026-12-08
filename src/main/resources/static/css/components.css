@@ -74,6 +74,7 @@ select {
     cursor: pointer;
 }
 .quick-pick:active { opacity: 0.85; }
+a.quick-pick { text-decoration: none; color: var(--color-ink); text-align: center; }
 
 /* Chips: recent customers, vehicle picks, part picks, open quotes -- same
    look everywhere they appear, different classes only because JS targets
@@ -558,11 +559,30 @@ select {
  */
 body.has-bottom-nav { padding-bottom: 5rem; }
 
-.bottom-nav {
+/* Fixed wrapper for the nav plus the optional end-of-day cost banner above it. */
+.bottom-dock {
     position: fixed;
     left: 0;
     right: 0;
     bottom: 0;
+    z-index: 10;
+}
+body.has-bottom-nav:has(.cost-banner) { padding-bottom: 9rem; }
+.cost-banner {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.8rem 1rem;
+    background: var(--color-ink);
+    color: var(--color-surface);
+    font-weight: 600;
+    font-size: 0.95rem;
+    text-decoration: none;
+    border-top: 3px solid var(--color-primary);
+}
+.cost-banner-go { color: var(--color-primary); white-space: nowrap; font-weight: 700; }
+.bottom-nav {
     display: flex;
     background: var(--color-surface);
     border-top: 2px solid var(--color-ink);

@@ -24,6 +24,9 @@ services:
       - APP_BUSINESS_EMAIL=${APP_BUSINESS_EMAIL:-yincoolsautotech@gmail.com}
       - APP_BUSINESS_BANKERS=${APP_BUSINESS_BANKERS:-Access Bank, 1490094357, Yincools Auto Nigeria|U.B.A. Bode Thomas Str, Surulere, Lagos}
       - APP_CREDIT_SUPPLIER_NAME=${APP_CREDIT_SUPPLIER_NAME:-}
+      - APP_ZONE=${APP_ZONE:-Africa/Lagos}
+      - APP_COST_CHECK_START_HOUR=${APP_COST_CHECK_START_HOUR:-16}
+      - APP_COST_CHECK_END_HOUR=${APP_COST_CHECK_END_HOUR:-9}
     depends_on:
       postgres:
         condition: service_healthy

@@ -57,6 +57,12 @@ public class LedgerEntry {
      */
     private String partsSupplier;
 
+    /** Set only on SUPPLIER_PURCHASE / SUPPLIER_PAYMENT rows. */
+    private Long supplierId;
+
+    /** Set only on SUPPLIER_PURCHASE rows -- which quote's parts were bought. */
+    private Long quoteId;
+
     private boolean correction;
 
     private Instant createdAt;

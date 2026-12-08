@@ -34,6 +34,10 @@
     </style>
 </head>
 <body class="has-bottom-nav">
+<div style="display:flex;gap:0.5rem;margin-bottom:1rem">
+    <a th:href="@{/insights/debtors}" class="quick-pick" style="background:var(--color-ink);color:var(--color-surface)">Who owes me</a>
+    <a th:href="@{/suppliers}" class="quick-pick">Who I owe</a>
+</div>
 <h1>Who Owes Me</h1>
 
 <p class="empty" th:if="${#lists.isEmpty(debtors)}">Nobody owes you anything right now.</p>
