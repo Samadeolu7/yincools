@@ -150,8 +150,12 @@
             </thead>
             <tbody>
                 <tr th:each="item : ${items}">
-                    <td th:text="${item.partName}"></td>
-                    <td class="qty">1</td>
+                    <td>
+                        <span th:text="${item.partName}"></span>
+                        <div class="quote-doc-each" th:if="${item.qty.compareTo(T(java.math.BigDecimal).ONE) != 0}"
+                             th:text="'@ ₦' + ${#numbers.formatDecimal(item.priceEach, 1, 'COMMA', 2, 'POINT')} + ' each'"></div>
+                    </td>
+                    <td class="qty" th:text="${item.qtyText}"></td>
                     <td class="amount" th:text="'₦' + ${#numbers.formatDecimal(item.amount, 1, 'COMMA', 2, 'POINT')}"></td>
                 </tr>
                 <tr class="quote-doc-blank-row"><td>&nbsp;</td><td class="qty"></td><td class="amount"></td></tr>
@@ -208,6 +212,7 @@
 </form>
 
 <a th:href="@{/quotes/{id}/edit(id=${quote.id})}" class="btn btn-ink-outline">Edit Quote</a>
+
 
 <a th:href="@{/quotes/new}" class="btn btn-outline">New quote</a>
 

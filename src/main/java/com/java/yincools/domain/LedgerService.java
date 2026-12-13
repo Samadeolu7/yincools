@@ -41,6 +41,22 @@ public class LedgerService {
     @Transactional
     public void adjust(EntryType type, Long jobId, Long vehicleId, Long customerId, BigDecimal newTotal, String note,
                         String partsSupplier) {
+        write(type, jobId, vehicleId, customerId, newTotal, note, partsSupplier, LocalDate.now());
+    }
+
+    /**
+     * Same as adjust(), but the entry is dated to the day the fact belongs to
+     * rather than today -- e.g. parts bought yesterday, closed off this
+     * morning. createdAt still records when it was actually written.
+     */
+    @Transactional
+    public void adjustOn(LocalDate date, EntryType type, Long jobId, Long vehicleId, Long customerId,
+                         BigDecimal newTotal, String note) {
+        write(type, jobId, vehicleId, customerId, newTotal, note, null, date);
+    }
+
+    private void write(EntryType type, Long jobId, Long vehicleId, Long customerId, BigDecimal newTotal, String note,
+                       String partsSupplier, LocalDate date) {
         BigDecimal currentNet = netFor(type, jobId);
         BigDecimal delta = newTotal.subtract(currentNet);
 
@@ -54,7 +70,7 @@ public class LedgerService {
         entry.setJobId(jobId);
         entry.setVehicleId(vehicleId);
         entry.setCustomerId(customerId);
-        entry.setDate(LocalDate.now());
+        entry.setDate(date);
         entry.setNote(note);
         entry.setPartsSupplier(partsSupplier);
         entry.setCorrection(currentNet.compareTo(BigDecimal.ZERO) != 0);
@@ -121,6 +137,66 @@ public class LedgerService {
         entry.setCreatedAt(Instant.now());
 
         ledgerRepo.save(entry);
+    }
+
+    /**
+     * Everything bought from a supplier on one day -- states the new total,
+     * writes the delta, exactly like adjust() but keyed by (supplierId, date)
+     * instead of jobId.
+     */
+    @Transactional
+    public void adjustSupplierPurchase(Long supplierId, LocalDate date, BigDecimal newTotal, String note) {
+        BigDecimal currentNet = sum(ledgerRepo.findByTypeAndSupplierIdAndDate(EntryType.SUPPLIER_PURCHASE, supplierId, date));
+        writeSupplierDelta(EntryType.SUPPLIER_PURCHASE, supplierId, date, newTotal, currentNet, note);
+    }
+
+    /**
+     * Total paid to a supplier on a given day. Same "state the new total"
+     * mental model as recordPayment on a job -- re-entering a mistyped
+     * figure corrects it instead of adding a second payment.
+     */
+    @Transactional
+    public void adjustSupplierPayment(Long supplierId, LocalDate date, BigDecimal newTotal, String note) {
+        BigDecimal currentNet = supplierPaidOn(supplierId, date);
+        writeSupplierDelta(EntryType.SUPPLIER_PAYMENT, supplierId, date, newTotal, currentNet, note);
+    }
+
+    public BigDecimal supplierPaidOn(Long supplierId, LocalDate date) {
+        return sum(ledgerRepo.findByTypeAndSupplierIdAndDate(EntryType.SUPPLIER_PAYMENT, supplierId, date));
+    }
+
+    /** Purchases minus payments, summed straight from the ledger -- never stored. */
+    public BigDecimal owedTo(Long supplierId) {
+        BigDecimal owed = BigDecimal.ZERO;
+        for (LedgerEntry entry : ledgerRepo.findBySupplierId(supplierId)) {
+            if (entry.getType() == EntryType.SUPPLIER_PURCHASE) {
+                owed = owed.add(entry.getSignedAmount());
+            } else if (entry.getType() == EntryType.SUPPLIER_PAYMENT) {
+                owed = owed.subtract(entry.getSignedAmount());
+            }
+        }
+        return owed;
+    }
+
+    private void writeSupplierDelta(EntryType type, Long supplierId, LocalDate date,
+                                    BigDecimal newTotal, BigDecimal currentNet, String note) {
+        BigDecimal delta = newTotal.subtract(currentNet);
+        if (delta.compareTo(BigDecimal.ZERO) == 0) {
+            return;
+        }
+        LedgerEntry entry = new LedgerEntry();
+        entry.setType(type);
+        entry.setSignedAmount(delta);
+        entry.setSupplierId(supplierId);
+        entry.setDate(date);
+        entry.setNote(note);
+        entry.setCorrection(currentNet.compareTo(BigDecimal.ZERO) != 0);
+        entry.setCreatedAt(Instant.now());
+        ledgerRepo.save(entry);
+    }
+
+    private static BigDecimal sum(java.util.List<LedgerEntry> entries) {
+        return entries.stream().map(LedgerEntry::getSignedAmount).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     public BigDecimal netFor(EntryType type, Long jobId) {

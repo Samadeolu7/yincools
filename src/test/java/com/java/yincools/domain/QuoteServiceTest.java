@@ -3,6 +3,7 @@ package com.java.yincools.domain;
 import com.java.yincools.domain.model.EntryType;
 import com.java.yincools.domain.model.Job;
 import com.java.yincools.domain.model.Quote;
+import com.java.yincools.domain.model.QuoteItem;
 import com.java.yincools.domain.model.WorkType;
 import com.java.yincools.persistence.CustomerRepository;
 import com.java.yincools.persistence.JobRepository;
@@ -200,5 +201,53 @@ class QuoteServiceTest {
                 lines("Compressor", 2000));
 
         assertThat(quoteService.partSuggestions()).containsExactlyInAnyOrder("Compressor", "Gas");
+    }
+
+    @Test
+    void aLineCarriesItsQuantityAndTheQuoteAddsUpLineTotals() {
+        Quote quote = quoteService.createQuote("Bode", "08010000000", null, "Camry", null, null, WorkType.REGAS,
+                List.of(QuotePartLine.of("Gas", new BigDecimal("2"), new BigDecimal("15000")),
+                        new QuotePartLine("Workmanship", new BigDecimal("10000"))));
+
+        assertThat(quoteService.totalFor(quote.getId())).isEqualByComparingTo("40000");
+        QuoteItem gas = quoteItemRepository.findByQuoteId(quote.getId()).stream()
+                .filter(i -> i.getPartName().equals("Gas")).findFirst().orElseThrow();
+        assertThat(gas.getAmount()).isEqualByComparingTo("30000");
+        assertThat(gas.getQty()).isEqualByComparingTo("2");
+        assertThat(gas.getPriceEach()).isEqualByComparingTo("15000");
+        QuoteItem work = quoteItemRepository.findByQuoteId(quote.getId()).stream()
+                .filter(i -> i.getPartName().equals("Workmanship")).findFirst().orElseThrow();
+        assertThat(work.getQty()).as("a line without a quantity is one").isEqualByComparingTo("1");
+    }
+
+    @Test
+    void changingTheQuantityKeepsTheLineAndUpdatesAConvertedJobsCharge() {
+        Quote quote = quoteService.createQuote("Bode", "08010000000", null, "Camry", null, null, WorkType.REGAS,
+                List.of(QuotePartLine.of("Gas", BigDecimal.ONE, new BigDecimal("15000"))));
+        Long gasId = quoteItemRepository.findByQuoteId(quote.getId()).get(0).getId();
+        Job job = quoteService.convertToJob(quote.getId());
+
+        quoteService.editQuote(quote.getId(), "Bode", null, quote.getVehicleId(), null, null, null, WorkType.REGAS,
+                List.of(QuotePartLine.of("Gas", new BigDecimal("3"), new BigDecimal("15000"))));
+
+        QuoteItem gas = quoteItemRepository.findByQuoteId(quote.getId()).get(0);
+        assertThat(gas.getId()).as("same line, so a part bought against it stays linked").isEqualTo(gasId);
+        assertThat(gas.getQty()).isEqualByComparingTo("3");
+        assertThat(jobRepository.findById(job.getId()).orElseThrow().getCachedCharge()).isEqualByComparingTo("45000");
+    }
+
+    @Test
+    void linesPostedByTheFormOrAnOlderCachedPageBothRead() throws Exception {
+        tools.jackson.databind.ObjectMapper json = new tools.jackson.databind.ObjectMapper();
+        List<QuotePartLine> lines = json.readValue(
+                "[{\"partName\":\"Gas\",\"quantity\":2,\"amount\":\"30000.00\"},"
+                        + "{\"partName\":\"Fan\",\"amount\":\"5000\"}]",
+                new tools.jackson.core.type.TypeReference<List<QuotePartLine>>() {
+                });
+
+        assertThat(lines.get(0).quantityOrOne()).isEqualByComparingTo("2");
+        assertThat(lines.get(0).amount()).isEqualByComparingTo("30000");
+        assertThat(lines.get(1).quantityOrOne()).isEqualByComparingTo("1");
+        assertThat(lines.get(1).amount()).isEqualByComparingTo("5000");
     }
 }

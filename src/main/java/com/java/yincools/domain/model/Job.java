@@ -40,6 +40,13 @@ public class Job {
 
     private LocalDate date;
 
+    /**
+     * When work actually started. Null = accepted (converted from a quote)
+     * but not started yet -- an "open job". Jobs entered directly on New Job
+     * are already under way, so they start on their own date.
+     */
+    private LocalDate startedOn;
+
     /** Free text (e.g. "120,000 km") shown on the receipt. */
     private String mileage;
 

@@ -1,5 +1,6 @@
 package com.java.yincools.web;
 
+import com.java.yincools.domain.DayCloseService;
 import com.java.yincools.domain.JobService;
 import com.java.yincools.domain.VehicleService;
 import com.java.yincools.domain.model.Customer;
@@ -31,12 +32,11 @@ public class JobController {
             List.of("5000", "10000", "15000", "20000");
 
     private final JobService jobService;
+    private final DayCloseService dayCloseService;
 
     @Value("${app.business.name}")
     private String businessName;
 
-    @Value("${app.credit-supplier.name}")
-    private String creditSupplierName;
 
     @GetMapping("/new")
     public String newJobForm(Model model) {
@@ -59,7 +59,6 @@ public class JobController {
                              @RequestParam(required = false) String vehiclePlateNumber,
                              @RequestParam(required = false) String mileage,
                              @RequestParam(defaultValue = "false") boolean sharedPartsCost,
-                             @RequestParam(defaultValue = "false") boolean creditSupplier,
                              @RequestParam WorkType workType,
                              @RequestParam BigDecimal charge,
                              @RequestParam(required = false) BigDecimal partsCost,
@@ -68,19 +67,16 @@ public class JobController {
         boolean hasCustomer = StringUtils.hasText(customerName) || StringUtils.hasText(customerPhone);
         boolean logAsSharedCost = sharedPartsCost && hasCustomer
                 && partsCost != null && partsCost.compareTo(BigDecimal.ZERO) != 0;
-        String partsSupplier = creditSupplier && StringUtils.hasText(creditSupplierName) ? creditSupplierName : null;
-
         Job job = jobService.createJob(customerName, customerPhone,
                 vehicleId,
                 hasCustomer ? vehicleDescription : null,
                 hasCustomer ? vehiclePlateNumber : null,
                 hasCustomer ? null : VehicleService.noteWithPlate(vehicleDescription, vehiclePlateNumber),
-                workType, charge, logAsSharedCost ? BigDecimal.ZERO : partsCost, partsNote, paid,
-                logAsSharedCost ? null : partsSupplier);
+                workType, charge, logAsSharedCost ? BigDecimal.ZERO : partsCost, partsNote, paid);
         jobService.updateMileage(job.getId(), mileage);
 
         if (logAsSharedCost) {
-            jobService.recordSharedPartsCost(job.getCustomerId(), partsCost, partsNote, partsSupplier);
+            jobService.recordSharedPartsCost(job.getCustomerId(), partsCost, partsNote);
         }
 
         return "redirect:/jobs/" + job.getId() + "/receipt";
@@ -93,6 +89,7 @@ public class JobController {
         model.addAttribute("customer", jobService.customerFor(job).orElse(null));
         model.addAttribute("vehicleLabel", jobService.vehicleLabelFor(job));
         model.addAttribute("partsCost", jobService.partsCostFor(id));
+        model.addAttribute("partsRecordedOn", dayCloseService.partsRecordedOn(id).orElse(null));
         model.addAttribute("workTypes", WORK_TYPES);
         model.addAttribute("quickAmounts", QUICK_AMOUNTS);
         return "edit-job";
@@ -103,10 +100,11 @@ public class JobController {
                            @RequestParam(required = false) String mileage,
                            @RequestParam BigDecimal charge,
                            @RequestParam(required = false) BigDecimal partsCost,
-                           @RequestParam(required = false) BigDecimal paid,
-                           @RequestParam(defaultValue = "false") boolean creditSupplier) {
-        String partsSupplier = creditSupplier && StringUtils.hasText(creditSupplierName) ? creditSupplierName : null;
-        jobService.editJob(id, charge, partsCost == null ? BigDecimal.ZERO : partsCost, partsSupplier);
+                           @RequestParam(required = false) BigDecimal paid) {
+        // Parts entered on the day close are kept as they are; they're changed there.
+        BigDecimal parts = dayCloseService.partsRecordedOn(id).isPresent() ? jobService.partsCostFor(id)
+                : partsCost == null ? BigDecimal.ZERO : partsCost;
+        jobService.editJob(id, charge, parts);
         jobService.recordPayment(id, paid == null ? BigDecimal.ZERO : paid);
         jobService.updateMileage(id, mileage);
         return "redirect:/jobs/" + id + "/receipt";
