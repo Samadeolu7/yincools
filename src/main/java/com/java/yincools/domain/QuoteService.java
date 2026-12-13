@@ -141,6 +141,7 @@ public class QuoteService {
             item.setQuoteId(quoteId);
             item.setPartName(line.partName());
             item.setAmount(line.amount());
+            item.setQuantity(line.quantityOrOne());
             quoteItemRepo.save(item);
         }
         quoteItemRepo.deleteAll(unclaimed);

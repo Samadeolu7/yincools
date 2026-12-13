@@ -118,7 +118,7 @@ public class QuoteController {
                 ? vehicleService.findById(quote.getVehicleId()).map(v -> v.getPlateNumber()).orElse(null)
                 : null;
         List<QuotePartLine> lines = quoteService.itemsFor(id).stream()
-                .map(item -> new QuotePartLine(item.getPartName(), item.getAmount()))
+                .map(item -> new QuotePartLine(item.getPartName(), item.getAmount(), item.getQty()))
                 .toList();
 
         model.addAttribute("quote", quote);
@@ -172,7 +172,11 @@ public class QuoteController {
         }
         sb.append("Work: ").append(quote.getWorkType()).append("\n\n");
         for (QuoteItem item : items) {
-            sb.append(item.getPartName()).append(": NGN ").append(item.getAmount()).append("\n");
+            sb.append(item.getPartName());
+            if (item.getQty().compareTo(BigDecimal.ONE) != 0) {
+                sb.append(" × ").append(item.getQtyText()).append(" @ NGN ").append(item.getPriceEach());
+            }
+            sb.append(": NGN ").append(item.getAmount()).append("\n");
         }
         sb.append("\nTotal: NGN ").append(total).append("\n");
         return sb.toString();

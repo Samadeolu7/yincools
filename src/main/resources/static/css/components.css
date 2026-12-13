@@ -147,6 +147,10 @@ a.quick-pick { text-decoration: none; color: var(--color-ink); text-align: cente
     font-size: 1rem;
 }
 .parts-table .part-amount { text-align: right; }
+.parts-table td.qty-cell { width: 3.6rem; }
+.parts-table .part-qty { text-align: center; }
+.parts-table .line-total { font-size: 0.8rem; color: var(--color-ink-secondary); text-align: right; min-height: 0; }
+.parts-table .line-total:empty { display: none; }
 .parts-table .remove-row {
     width: 2.2rem;
     height: 2.2rem;
@@ -457,6 +461,7 @@ a.quick-pick { text-decoration: none; color: var(--color-ink); text-align: cente
     border-bottom: 1px solid var(--color-border-subtle);
     font-size: 0.9rem;
 }
+.quote-doc-each { font-size: 0.8em; color: var(--color-ink-secondary); }
 .quote-doc-table th.qty, .quote-doc-table td.qty {
     text-align: center;
     width: 5rem;

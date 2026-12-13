@@ -19,16 +19,34 @@
  * all of this, and a <datalist id="parts-suggestions"> for row
  * autocomplete.
  *
+ * Each row is Part | Qty | Price each. The payload sends amount as the LINE
+ * TOTAL (qty × price each) plus quantity, so the server's sums never change
+ * and an older cached copy of this script (no quantity) still means "one".
+ *
  * Shared by both New Quote and Edit Quote. Edit Quote additionally
  * provides #quoteEditData with a data-items attribute (a JSON array of
- * {partName, amount}, HTML-escaped by Thymeleaf's th:attr so it round-
+ * {partName, amount, quantity}, HTML-escaped by Thymeleaf's th:attr so it round-
  * trips safely through getAttribute() even if a part name contains
  * quotes or angle brackets) -- when present, those become prefilled rows
  * instead of the two-empty-row starting state.
  */
 (function () {
     function currency(n) {
-        return 'NGN ' + (isNaN(n) ? '0' : n.toFixed(2));
+        return 'NGN ' + (isNaN(n) ? '0' : n.toLocaleString('en-NG', { maximumFractionDigits: 2 }));
+    }
+
+    /** "12,000", "₦12000", "12k" → 12000; blank or unreadable → NaN. */
+    function num(s) {
+        var t = String(s == null ? '' : s).trim().toLowerCase().replace(/[₦,\s]/g, '').replace(/^ngn|^n/, '');
+        var m = /^(\d+(?:\.\d+)?)([km]?)$/.exec(t);
+        if (!m) return NaN;
+        return parseFloat(m[1]) * (m[2] === 'k' ? 1000 : m[2] === 'm' ? 1000000 : 1);
+    }
+
+    /** Blank quantity means one. */
+    function qtyOf(row) {
+        var q = num(row.querySelector('.part-qty').value);
+        return isNaN(q) || q <= 0 ? 1 : q;
     }
 
     function isRowEmpty(row) {
@@ -37,21 +55,21 @@
 
     function recompute() {
         var total = 0;
-        document.querySelectorAll('#partsTableBody .part-amount').forEach(function (input) {
-            var v = parseFloat(input.value);
-            if (!isNaN(v)) total += v;
-        });
-        var totalEl = document.getElementById('quoteTotal');
-        if (totalEl) totalEl.textContent = currency(total);
-
         var items = [];
         document.querySelectorAll('#partsTableBody tr').forEach(function (row) {
             var name = row.querySelector('.part-name').value.trim();
-            var amount = row.querySelector('.part-amount').value;
-            if (name && amount) {
-                items.push({ partName: name, amount: amount });
+            var each = num(row.querySelector('.part-amount').value);
+            var qty = qtyOf(row);
+            var line = isNaN(each) ? NaN : Math.round(each * qty * 100) / 100;
+            var lineEl = row.querySelector('.line-total');
+            lineEl.textContent = qty !== 1 && !isNaN(line) ? '= ' + currency(line) : '';
+            if (!isNaN(line)) total += line;
+            if (name && !isNaN(line)) {
+                items.push({ partName: name, quantity: qty, amount: line.toFixed(2) });
             }
         });
+        var totalEl = document.getElementById('quoteTotal');
+        if (totalEl) totalEl.textContent = currency(total);
         var jsonField = document.getElementById('partsJson');
         if (jsonField) jsonField.value = JSON.stringify(items);
     }
@@ -70,14 +88,16 @@
         return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    function addRow(partName, amount) {
+    function addRow(partName, quantity, priceEach) {
         var tbody = document.getElementById('partsTableBody');
         var row = document.createElement('tr');
         row.innerHTML =
             '<td><input type="text" class="part-name" list="parts-suggestions" placeholder="e.g. Compressor" value="' +
                 (partName ? escapeAttr(partName) : '') + '"></td>' +
-            '<td><input type="text" inputmode="numeric" class="part-amount" placeholder="0" value="' +
-                (amount != null ? escapeAttr(amount) : '') + '"></td>' +
+            '<td class="qty-cell"><input type="text" inputmode="decimal" class="part-qty" placeholder="1" aria-label="Quantity" value="' +
+                (quantity != null && Number(quantity) !== 1 ? escapeAttr(quantity) : '') + '"></td>' +
+            '<td><input type="text" inputmode="numeric" class="part-amount" placeholder="0" aria-label="Price each" value="' +
+                (priceEach != null ? escapeAttr(priceEach) : '') + '"><div class="line-total"></div></td>' +
             '<td class="remove-cell"><button type="button" class="remove-row" aria-label="Remove">&times;</button></td>';
         tbody.appendChild(row);
 
@@ -86,6 +106,7 @@
             maybeGrow(row);
         }
         row.querySelector('.part-name').addEventListener('input', onInput);
+        row.querySelector('.part-qty').addEventListener('input', onInput);
         row.querySelector('.part-amount').addEventListener('input', onInput);
         row.querySelector('.remove-row').addEventListener('click', function () {
             row.remove();
@@ -101,6 +122,13 @@
         } catch (e) {
             return [];
         }
+    }
+
+    /** Saved lines hold the line total; the form shows price each. */
+    function priceEachOf(item) {
+        var qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+        var each = Number(item.amount) / qty;
+        return isNaN(each) ? item.amount : String(Math.round(each * 100) / 100);
     }
 
     function loadPartSuggestions() {
@@ -124,7 +152,7 @@
 
         var existing = loadExistingItems();
         if (existing.length) {
-            existing.forEach(function (item) { addRow(item.partName, item.amount); });
+            existing.forEach(function (item) { addRow(item.partName, item.quantity, priceEachOf(item)); });
             addRow(); // one spare empty row after the prefilled ones
         } else {
             addRow(); // start with two empty rows

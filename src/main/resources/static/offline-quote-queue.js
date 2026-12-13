@@ -105,8 +105,10 @@
         var total = 0;
         (payload.items || []).forEach(function (item) {
             var amount = parseFloat(item.amount) || 0;
+            var qty = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
             total += amount;
-            lines.push(item.partName + ': NGN ' + amount.toFixed(2));
+            lines.push(item.partName + (qty !== 1 ? ' × ' + qty + ' @ NGN ' + (amount / qty).toFixed(2) : '')
+                + ': NGN ' + amount.toFixed(2));
         });
         lines.push('');
         lines.push('Total: NGN ' + total.toFixed(2));
